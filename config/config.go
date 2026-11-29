@@ -4,9 +4,11 @@ import (
 	"errors"
 	"log"
 	"os"
+	"strconv"
 
 	"eventhub/helper"
 	"eventhub/route"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
@@ -26,8 +28,12 @@ type Config struct {
 	DBName      string
 	DatabaseURL string
 
+	MongoURI      string
+	MongoDatabase string
+	MongoMaxpool  int
+
 	JWTSecret      string
-	JWTExpireHours string
+	JWTExpireHours int
 }
 
 func Load() *Config {
@@ -46,8 +52,12 @@ func Load() *Config {
 		DBName:      getEnv("DB_NAME", "eventhub"),
 		DatabaseURL: getEnv("DATABASE_URL", ""),
 
+		MongoURI:      getEnv("MONGO_URI", ""),
+		MongoDatabase: getEnv("MONGO_DATABASE", "eventhub"),
+		MongoMaxpool: getEnvInt("MONGO_MAXPOOL", 20),
+
 		JWTSecret:      getEnv("JWT_SECRET", ""),
-		JWTExpireHours: getEnv("JWT_EXPIRE_HOURS", "24"),
+		JWTExpireHours: getEnvInt("JWT_EXPIRE_HOURS", 24),
 	}
 }
 
@@ -94,4 +104,20 @@ func getEnv(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func getEnvInt(key string, fallback int) int {
+    value := getEnv(key, "")
+
+    if value == "" {
+        return fallback
+    }
+
+    result, err := strconv.Atoi(value)
+    if err != nil {
+        log.Printf("config: invalid integer for %s, using fallback %d", key, fallback)
+        return fallback
+    }
+
+    return result
 }
