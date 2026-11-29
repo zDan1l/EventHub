@@ -24,7 +24,7 @@ func main() {
 		EventService: service.NewEventService(eventRepository),
 	}
 
-	app := config.NewApp(deps)
+	app := config.NewApp(cfg, deps)
 
 	if err := app.Listen(cfg.ServerAddr()); err != nil {
 		log.Fatalf("server berhenti: %v", err)

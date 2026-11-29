@@ -3,14 +3,14 @@ package config
 import (
 	"errors"
 	"log"
+	"log/slog"
 	"os"
 	"strconv"
 
 	"eventhub/helper"
+	"eventhub/middleware"
 	"eventhub/route"
 	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/fiber/v2/middleware/logger"
-	"github.com/gofiber/fiber/v2/middleware/recover"
 	"github.com/joho/godotenv"
 )
 
@@ -74,14 +74,14 @@ func Load() *Config {
 	}
 }
 
-func NewApp(deps route.Dependencies) *fiber.App {
+func NewApp(cfg *Config, deps route.Dependencies) *fiber.App {
 	app := fiber.New(fiber.Config{
 		AppName:      AppName,
 		ErrorHandler: errorHandler,
 	})
 
-	app.Use(recover.New())
-	app.Use(logger.New())
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	middleware.Register(app, logger, cfg.CORSAllowedOrigins)
 
 	route.Setup(app, deps)
 
