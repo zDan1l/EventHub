@@ -16,9 +16,10 @@ import (
 // Dependencies menampung seluruh service & komponen yang dibutuhkan route.
 // Tiap fitur menambahkan field-nya sendiri di sini.
 type Dependencies struct {
-	DB           *pgxpool.Pool
-	Mongo        *mongo.Client
-	EventService *service.EventService
+	DB              *pgxpool.Pool
+	Mongo           *mongo.Client
+	EventService    *service.EventService
+	CategoryService *service.CategoryService
 }
 
 // Setup mendaftarkan seluruh endpoint di bawah /api/v1.
@@ -31,6 +32,7 @@ func Setup(app *fiber.App, deps Dependencies) {
 	v1 := api.Group("/v1")
 
 	registerEventRoutes(v1, deps)
+	registerCategoryRoutes(v1, deps)
 }
 
 func healthCheck(pool *pgxpool.Pool, mongoClient *mongo.Client) fiber.Handler {
