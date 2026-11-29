@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"strconv"
 
 	"eventhub/helper"
 	"eventhub/route"
@@ -26,8 +27,19 @@ type Config struct {
 	DBName      string
 	DatabaseURL string
 
-	JWTSecret      string
-	JWTExpireHours string
+	RedisAddr     string
+	RedisPassword string
+	RedisDB       int
+
+	JWTAccessSecret     string
+	JWTAccessTTLMinutes int
+	JWTRefreshSecret    string
+	JWTRefreshTTLHours  int
+
+	LoginMaxAttempts  int
+	LoginBlockMinutes int
+
+	CORSAllowedOrigins string
 }
 
 func Load() *Config {
@@ -46,8 +58,19 @@ func Load() *Config {
 		DBName:      getEnv("DB_NAME", "eventhub"),
 		DatabaseURL: getEnv("DATABASE_URL", ""),
 
-		JWTSecret:      getEnv("JWT_SECRET", ""),
-		JWTExpireHours: getEnv("JWT_EXPIRE_HOURS", "24"),
+		RedisAddr:     getEnv("REDIS_ADDR", "localhost:6379"),
+		RedisPassword: getEnv("REDIS_PASSWORD", ""),
+		RedisDB:       getEnvInt("REDIS_DB", 0),
+
+		JWTAccessSecret:     getEnv("JWT_ACCESS_SECRET", ""),
+		JWTAccessTTLMinutes: getEnvInt("JWT_ACCESS_TTL_MINUTES", 15),
+		JWTRefreshSecret:    getEnv("JWT_REFRESH_SECRET", ""),
+		JWTRefreshTTLHours:  getEnvInt("JWT_REFRESH_TTL_HOURS", 168),
+
+		LoginMaxAttempts:  getEnvInt("LOGIN_MAX_ATTEMPTS", 5),
+		LoginBlockMinutes: getEnvInt("LOGIN_BLOCK_MINUTES", 15),
+
+		CORSAllowedOrigins: getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:5173"),
 	}
 }
 
@@ -92,6 +115,16 @@ func (c *Config) ServerAddr() string {
 func getEnv(key, fallback string) string {
 	if value, ok := os.LookupEnv(key); ok && value != "" {
 		return value
+	}
+	return fallback
+}
+
+func getEnvInt(key string, fallback int) int {
+	if value, ok := os.LookupEnv(key); ok && value != "" {
+		if n, err := strconv.Atoi(value); err == nil {
+			return n
+		}
+		log.Printf("config: %s bukan angka valid (%q), memakai default %d", key, value, fallback)
 	}
 	return fallback
 }
