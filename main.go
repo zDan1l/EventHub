@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"log"
-	"log/slog"
-	"os"
 	"time"
 
 	"eventhub/app/repository"
@@ -25,25 +23,22 @@ func main() {
 
 	mongoClient, err := database.NewMongoClient(context.Background())
 	if err != nil {
-		log.Fatalf("gagal terhubung ke MongoDB", slog.String("error", err.Error()))
-		os.Exit(1)
+		log.Fatalf("gagal terhubung ke MongoDB: %v", err)
 	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = mongoClient.Disconnect(ctx)
 	}()
-	// buat kategori nanti
-	// mongoDB := mongoClient.Database(config.Load().MongoDatabase)
 
 	eventRepository := repository.NewEventRepository(db)
 	deps := route.Dependencies{
-		DB: db,
-		Mongo: mongoClient,
+		DB:           db,
+		Mongo:        mongoClient,
 		EventService: service.NewEventService(eventRepository),
 	}
 
-	app := config.NewApp(deps)
+	app := config.NewApp(cfg, deps)
 
 	if err := app.Listen(cfg.ServerAddr()); err != nil {
 		log.Fatalf("server berhenti: %v", err)
