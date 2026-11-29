@@ -1,23 +1,30 @@
 package route
 
 import (
+	"context"
+	"time"
+
 	"eventhub/app/service"
 	"eventhub/helper"
 	"eventhub/middleware"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
 // Dependencies menampung seluruh service & komponen yang dibutuhkan route.
 // Tiap fitur menambahkan field-nya sendiri di sini.
 type Dependencies struct {
+	DB           *pgxpool.Pool
+	Mongo        *mongo.Client
 	EventService *service.EventService
 }
 
 // Setup mendaftarkan seluruh endpoint di bawah /api/v1.
 // Tiap fitur punya file register-nya sendiri (register<Fitur>Routes).
 func Setup(app *fiber.App, deps Dependencies) {
-	app.Get("/health", healthCheck)
+	app.Get("/health", healthCheck(deps.DB, deps.Mongo))
 
 	api := app.Group("/api")
 	api.Use(middleware.RequireJSON)
@@ -26,9 +33,16 @@ func Setup(app *fiber.App, deps Dependencies) {
 	registerEventRoutes(v1, deps)
 }
 
-func healthCheck(c *fiber.Ctx) error {
-	return helper.Success(c, fiber.StatusOK, "service berjalan", fiber.Map{
-		"service": "EventHub",
-		"version": "v1",
-	})
+func healthCheck(pool *pgxpool.Pool, mongoClient *mongo.Client) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		ctx, cancel := context.WithTimeout(c.UserContext(), 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(ctx); err != nil {
+			return helper.ServiceUnavailable("PostgreSQL can't connects")
+		}
+		if err := mongoClient.Ping(ctx, nil); err != nil {
+			return helper.ServiceUnavailable("MongoDB can't connects")
+		}
+		return helper.Success(c, fiber.StatusOK, "server, PostgreSQL, and MongoDB is running", nil)
+	}
 }

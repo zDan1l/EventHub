@@ -10,6 +10,7 @@ import (
 	"eventhub/helper"
 	"eventhub/middleware"
 	"eventhub/route"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/joho/godotenv"
 )
@@ -26,6 +27,10 @@ type Config struct {
 	DBPassword  string
 	DBName      string
 	DatabaseURL string
+
+	MongoURI      string
+	MongoDatabase string
+	MongoMaxpool  int
 
 	RedisAddr     string
 	RedisPassword string
@@ -57,6 +62,10 @@ func Load() *Config {
 		DBPassword:  getEnv("DB_PASSWORD", "eventhub"),
 		DBName:      getEnv("DB_NAME", "eventhub"),
 		DatabaseURL: getEnv("DATABASE_URL", ""),
+
+		MongoURI:      getEnv("MONGO_URI", ""),
+		MongoDatabase: getEnv("MONGO_DATABASE", "eventhub"),
+		MongoMaxpool:  getEnvInt("MONGO_MAXPOOL", 20),
 
 		RedisAddr:     getEnv("REDIS_ADDR", "localhost:6379"),
 		RedisPassword: getEnv("REDIS_PASSWORD", ""),

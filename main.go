@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"log"
+	"time"
 
 	"eventhub/app/repository"
 	"eventhub/app/service"
@@ -19,8 +21,20 @@ func main() {
 	}
 	defer db.Close()
 
+	mongoClient, err := database.NewMongoClient(context.Background())
+	if err != nil {
+		log.Fatalf("gagal terhubung ke MongoDB: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = mongoClient.Disconnect(ctx)
+	}()
+
 	eventRepository := repository.NewEventRepository(db)
 	deps := route.Dependencies{
+		DB:           db,
+		Mongo:        mongoClient,
 		EventService: service.NewEventService(eventRepository),
 	}
 
