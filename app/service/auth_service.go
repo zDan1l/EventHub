@@ -104,6 +104,54 @@ func (s *AuthService) issueTokens(ctx context.Context, user *model.User) (*model
 	}, nil
 }
 
+func (s *AuthService) Refresh(c *fiber.Ctx) error {
+	var req model.RefreshRequest
+	if err := c.BodyParser(&req); err != nil {
+		return helper.BadRequest("body request tidak valid")
+	}
+	if fields := helper.ValidateStruct(req); len(fields) > 0 {
+		return helper.Validation(fields)
+	}
+
+	claims, err := s.jwt.ParseRefreshToken(req.RefreshToken)
+	if err != nil {
+		return helper.Unauthorized("refresh token tidak valid")
+	}
+
+	ctx := c.UserContext()
+
+	valid, err := s.tokens.IsRefreshTokenValid(ctx, claims.UserID, claims.ID)
+	if err != nil {
+		return helper.Internal(err)
+	}
+	if !valid {
+		return helper.Unauthorized("refresh token tidak berlaku")
+	}
+
+	// Rotation: refresh token lama langsung dibuang agar tidak bisa dipakai lagi.
+	if err := s.tokens.DeleteRefreshToken(ctx, claims.UserID, claims.ID); err != nil {
+		return helper.Internal(err)
+	}
+
+	user, err := s.users.GetByID(ctx, claims.UserID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return helper.Unauthorized("user tidak ditemukan")
+		}
+		return helper.Internal(err)
+	}
+	if !user.IsActive {
+		return helper.Forbidden("akun tidak aktif")
+	}
+
+	resp, err := s.issueTokens(ctx, user)
+	if err != nil {
+		return helper.Internal(err)
+	}
+
+	return helper.Success(c, fiber.StatusOK, "token diperbarui", resp)
+}
+
 func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
