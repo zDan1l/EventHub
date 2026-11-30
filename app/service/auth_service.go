@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"eventhub/app/model"
 	"eventhub/app/repository"
@@ -150,6 +151,34 @@ func (s *AuthService) Refresh(c *fiber.Ctx) error {
 	}
 
 	return helper.Success(c, fiber.StatusOK, "token diperbarui", resp)
+}
+
+func (s *AuthService) Logout(c *fiber.Ctx) error {
+	claims, ok := helper.CurrentUser(c)
+	if !ok {
+		return helper.Unauthorized("tidak terautentikasi")
+	}
+
+	ctx := c.UserContext()
+
+	// Blacklist access token yang sedang dipakai selama sisa masa berlakunya.
+	var ttl time.Duration
+	if claims.ExpiresAt != nil {
+		ttl = time.Until(claims.ExpiresAt.Time)
+	}
+	if err := s.tokens.BlacklistAccessToken(ctx, claims.ID, ttl); err != nil {
+		return helper.Internal(err)
+	}
+
+	// Jika klien menyertakan refresh token, cabut juga agar sesi benar-benar berakhir.
+	var req model.RefreshRequest
+	if err := c.BodyParser(&req); err == nil && req.RefreshToken != "" {
+		if rc, err := s.jwt.ParseRefreshToken(req.RefreshToken); err == nil && rc.UserID == claims.UserID {
+			_ = s.tokens.DeleteRefreshToken(ctx, rc.UserID, rc.ID)
+		}
+	}
+
+	return helper.Success(c, fiber.StatusOK, "logout berhasil", nil)
 }
 
 func normalizeEmail(email string) string {
