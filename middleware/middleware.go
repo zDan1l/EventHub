@@ -60,12 +60,11 @@ func RequestLogger(logger *slog.Logger) fiber.Handler {
 			slog.String("ip", c.IP()),
 		}
 
-		// -- Nyimpen ini sampe ada fitur user --
-		// if user, ok := helper.CurrentUser(c); ok {
-		// 	attrs = append(attrs,
-		// 		slog.Int("user_id", user.UserID),
-		// 		slog.String("role", user.Role))
-		// }
+		if user, ok := helper.CurrentUser(c); ok {
+			attrs = append(attrs,
+				slog.Int("user_id", user.UserID),
+				slog.String("role", user.Role))
+		}
 
 		logger.Info("http_request", attrs...)
 
