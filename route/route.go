@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"eventhub/app/repository"
 	"eventhub/app/service"
 	"eventhub/helper"
 	"eventhub/middleware"
@@ -16,8 +17,14 @@ import (
 // Dependencies menampung seluruh service & komponen yang dibutuhkan route.
 // Tiap fitur menambahkan field-nya sendiri di sini.
 type Dependencies struct {
-	DB              *pgxpool.Pool
-	Mongo           *mongo.Client
+	DB    *pgxpool.Pool
+	Mongo *mongo.Client
+
+	JWT             *helper.JWTManager
+	TokenRepository repository.TokenRepository
+	LoginRateLimit  fiber.Handler
+
+	AuthService     *service.AuthService
 	EventService    *service.EventService
 	CategoryService *service.CategoryService
 }
@@ -31,6 +38,7 @@ func Setup(app *fiber.App, deps Dependencies) {
 	api.Use(middleware.RequireJSON)
 	v1 := api.Group("/v1")
 
+	registerAuthRoutes(v1, deps)
 	registerEventRoutes(v1, deps)
 	registerCategoryRoutes(v1, deps)
 }

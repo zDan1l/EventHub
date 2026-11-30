@@ -9,6 +9,8 @@ import (
 	"eventhub/app/service"
 	"eventhub/config"
 	"eventhub/database"
+	"eventhub/helper"
+	"eventhub/middleware"
 	"eventhub/route"
 )
 
@@ -31,11 +33,36 @@ func main() {
 		_ = mongoClient.Disconnect(ctx)
 	}()
 
+	redisClient, err := database.NewRedis(cfg)
+	if err != nil {
+		log.Fatalf("gagal koneksi redis: %v", err)
+	}
+	defer redisClient.Close()
+
+	jwtManager := helper.NewJWTManager(
+		cfg.JWTAccessSecret,
+		cfg.JWTRefreshSecret,
+		cfg.JWTAccessTTLMinutes,
+		cfg.JWTRefreshTTLHours,
+	)
+	loginRateLimit := middleware.LoginRateLimit(
+		redisClient,
+		cfg.LoginMaxAttempts,
+		time.Duration(cfg.LoginBlockMinutes)*time.Minute,
+	)
+
+	userRepository := repository.NewUserRepository(db)
+	tokenRepository := repository.NewTokenRepository(redisClient)
 	eventRepository := repository.NewEventRepository(db)
 	categoryRepository := repository.NewCategoryRepository(db)
+
 	deps := route.Dependencies{
 		DB:              db,
 		Mongo:           mongoClient,
+		JWT:             jwtManager,
+		TokenRepository: tokenRepository,
+		LoginRateLimit:  loginRateLimit,
+		AuthService:     service.NewAuthService(userRepository, tokenRepository, jwtManager),
 		EventService:    service.NewEventService(eventRepository),
 		CategoryService: service.NewCategoryService(categoryRepository),
 	}
