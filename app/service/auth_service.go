@@ -181,6 +181,20 @@ func (s *AuthService) Logout(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "logout berhasil", nil)
 }
 
+func (s *AuthService) Me(c *fiber.Ctx) error {
+	claims, ok := helper.CurrentUser(c)
+	if !ok {
+		return helper.Unauthorized("tidak terautentikasi")
+	}
+
+	user, err := s.users.GetByID(c.UserContext(), claims.UserID)
+	if err != nil {
+		return mapUserRepoError(err)
+	}
+
+	return helper.Success(c, fiber.StatusOK, "profil pengguna", user.ToResponse())
+}
+
 func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
