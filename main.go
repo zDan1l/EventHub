@@ -32,10 +32,12 @@ func main() {
 	}()
 
 	eventRepository := repository.NewEventRepository(db)
+	categoryRepository := repository.NewCategoryRepository(db)
 	deps := route.Dependencies{
-		DB:           db,
-		Mongo:        mongoClient,
-		EventService: service.NewEventService(eventRepository),
+		DB:              db,
+		Mongo:           mongoClient,
+		EventService:    service.NewEventService(eventRepository),
+		CategoryService: service.NewCategoryService(categoryRepository),
 	}
 
 	app := config.NewApp(cfg, deps)
