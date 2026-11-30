@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -50,6 +51,57 @@ func (s *AuthService) Register(c *fiber.Ctx) error {
 
 	location := fmt.Sprintf("/api/v1/users/%d", user.ID)
 	return helper.Created(c, "registrasi berhasil", user.ToResponse(), location)
+}
+
+func (s *AuthService) Login(c *fiber.Ctx) error {
+	var req model.LoginRequest
+	if err := c.BodyParser(&req); err != nil {
+		return helper.BadRequest("body request tidak valid")
+	}
+	if fields := helper.ValidateStruct(req); len(fields) > 0 {
+		return helper.Validation(fields)
+	}
+
+	user, err := s.users.GetByEmail(c.UserContext(), normalizeEmail(req.Email))
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return helper.Unauthorized("email atau password salah")
+		}
+		return helper.Internal(err)
+	}
+
+	if !user.IsActive {
+		return helper.Forbidden("akun tidak aktif")
+	}
+
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
+		return helper.Unauthorized("email atau password salah")
+	}
+
+	resp, err := s.issueTokens(c.UserContext(), user)
+	if err != nil {
+		return helper.Internal(err)
+	}
+
+	return helper.Success(c, fiber.StatusOK, "login berhasil", resp)
+}
+
+// issueTokens menerbitkan pasangan token baru dan menyimpan refresh token ke Redis.
+func (s *AuthService) issueTokens(ctx context.Context, user *model.User) (*model.AuthResponse, error) {
+	pair, err := s.jwt.GenerateTokenPair(user.ID, user.Role)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.tokens.StoreRefreshToken(ctx, user.ID, pair.RefreshJTI, s.jwt.RefreshTTL()); err != nil {
+		return nil, err
+	}
+	return &model.AuthResponse{
+		AccessToken:  pair.AccessToken,
+		RefreshToken: pair.RefreshToken,
+		TokenType:    "Bearer",
+		ExpiresIn:    int(s.jwt.AccessTTL().Seconds()),
+		User:         user.ToResponse(),
+	}, nil
 }
 
 func normalizeEmail(email string) string {
