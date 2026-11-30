@@ -19,7 +19,11 @@ services:
       # Jika volume sudah pernah dibuat: docker compose down -v lalu up lagi.
       - ./migrations:/docker-entrypoint-initdb.d
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-eventhub} -d ${DB_NAME:-eventhub}"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${DB_USER:-eventhub} -d ${DB_NAME:-eventhub}",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -38,6 +42,20 @@ services:
       timeout: 5s
       retries: 5
 
+  mongo:
+    image: mongo:9.0
+    restart: unless-stopped
+    volumes:
+      - mongodata:/data/db
+    healthcheck:
+      test:
+        ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
 volumes:
   eventhub_pgdata:
   eventhub_redisdata:
+  mongodata:
