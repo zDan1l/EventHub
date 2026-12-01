@@ -55,16 +55,18 @@ func main() {
 	tokenRepository := repository.NewTokenRepository(redisClient)
 	eventRepository := repository.NewEventRepository(db)
 	categoryRepository := repository.NewCategoryRepository(db)
+	notificationRepository := repository.NewNotificationRepository(db)
 
 	deps := route.Dependencies{
-		DB:              db,
-		Mongo:           mongoClient,
-		JWT:             jwtManager,
-		TokenRepository: tokenRepository,
-		LoginRateLimit:  loginRateLimit,
-		AuthService:     service.NewAuthService(userRepository, tokenRepository, jwtManager),
-		EventService:    service.NewEventService(eventRepository),
-		CategoryService: service.NewCategoryService(categoryRepository),
+		DB:                  db,
+		Mongo:               mongoClient,
+		JWT:                 jwtManager,
+		TokenRepository:     tokenRepository,
+		LoginRateLimit:      loginRateLimit,
+		AuthService:         service.NewAuthService(userRepository, tokenRepository, jwtManager),
+		EventService:        service.NewEventService(eventRepository),
+		CategoryService:     service.NewCategoryService(categoryRepository),
+		NotificationService: service.NewNotificationService(notificationRepository),
 	}
 
 	app := config.NewApp(cfg, deps)

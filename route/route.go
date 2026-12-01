@@ -24,9 +24,10 @@ type Dependencies struct {
 	TokenRepository repository.TokenRepository
 	LoginRateLimit  fiber.Handler
 
-	AuthService     *service.AuthService
-	EventService    *service.EventService
-	CategoryService *service.CategoryService
+	AuthService         *service.AuthService
+	EventService        *service.EventService
+	CategoryService     *service.CategoryService
+	NotificationService *service.NotificationService
 }
 
 // Setup mendaftarkan seluruh endpoint di bawah /api/v1.
@@ -41,6 +42,7 @@ func Setup(app *fiber.App, deps Dependencies) {
 	registerAuthRoutes(v1, deps)
 	registerEventRoutes(v1, deps)
 	registerCategoryRoutes(v1, deps)
+	registerNotificationRoutes(v1, deps)
 }
 
 func healthCheck(pool *pgxpool.Pool, mongoClient *mongo.Client) fiber.Handler {
