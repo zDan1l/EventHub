@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log"
 	"time"
 
@@ -12,9 +13,14 @@ import (
 	"eventhub/helper"
 	"eventhub/middleware"
 	"eventhub/route"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
+	role := flag.String("role", "all", "peran proses: api | worker | all")
+	flag.Parse()
+
 	cfg := config.Load()
 
 	db, err := database.NewPostgres(cfg)
@@ -23,6 +29,26 @@ func main() {
 	}
 	defer db.Close()
 
+	switch *role {
+	case "api":
+		runAPI(cfg, db)
+	case "worker":
+		if err := runWorker(cfg, db); err != nil {
+			log.Fatalf("worker berhenti: %v", err)
+		}
+	case "all":
+		go func() {
+			if err := runWorker(cfg, db); err != nil {
+				log.Fatalf("worker berhenti: %v", err)
+			}
+		}()
+		runAPI(cfg, db)
+	default:
+		log.Fatalf("role tidak dikenal: %q (pilih: api | worker | all)", *role)
+	}
+}
+
+func runAPI(cfg *config.Config, db *pgxpool.Pool) {
 	mongoClient, err := database.NewMongoClient(context.Background())
 	if err != nil {
 		log.Fatalf("gagal terhubung ke MongoDB: %v", err)
@@ -55,16 +81,18 @@ func main() {
 	tokenRepository := repository.NewTokenRepository(redisClient)
 	eventRepository := repository.NewEventRepository(db)
 	categoryRepository := repository.NewCategoryRepository(db)
+	notificationRepository := repository.NewNotificationRepository(db)
 
 	deps := route.Dependencies{
-		DB:              db,
-		Mongo:           mongoClient,
-		JWT:             jwtManager,
-		TokenRepository: tokenRepository,
-		LoginRateLimit:  loginRateLimit,
-		AuthService:     service.NewAuthService(userRepository, tokenRepository, jwtManager),
-		EventService:    service.NewEventService(eventRepository),
-		CategoryService: service.NewCategoryService(categoryRepository),
+		DB:                  db,
+		Mongo:               mongoClient,
+		JWT:                 jwtManager,
+		TokenRepository:     tokenRepository,
+		LoginRateLimit:      loginRateLimit,
+		AuthService:         service.NewAuthService(userRepository, tokenRepository, jwtManager),
+		EventService:        service.NewEventService(eventRepository),
+		CategoryService:     service.NewCategoryService(categoryRepository),
+		NotificationService: service.NewNotificationService(notificationRepository),
 	}
 
 	app := config.NewApp(cfg, deps)
