@@ -61,6 +61,15 @@ func (s *EventService) CreateEvent(c *fiber.Ctx) error {
 		return mapRepoError(err)
 	}
 
+	s.invalidateEventCache(ctx, event.ID)
+
+	responseEvent := event
+	if created, err := s.eventRepository.GetByID(ctx, event.ID); err == nil {
+		responseEvent = created
+	} else {
+		responseEvent.RemainingQuota = responseEvent.Quota
+	}
+
 	location := fmt.Sprintf("/api/v1/events/%d", event.ID)
 
 	return helper.Created(c, "event berhasil dibuat", toEventResponse(responseEvent), location)
@@ -187,7 +196,14 @@ func (s *EventService) UpdateEvent(c *fiber.Ctx) error {
 		return mapRepoError(err)
 	}
 
-	return helper.Success(c, fiber.StatusOK, "event berhasil diperbarui", toEventResponse(event))
+	s.invalidateEventCache(ctx, id)
+
+	responseEvent := event
+	if updated, err := s.eventRepository.GetByID(ctx, id); err == nil {
+		responseEvent = updated
+	}
+
+	return helper.Success(c, fiber.StatusOK, "event berhasil diperbarui", toEventResponse(responseEvent))
 }
 
 func (s *EventService) DeleteEvent(c *fiber.Ctx) error {
@@ -200,6 +216,8 @@ func (s *EventService) DeleteEvent(c *fiber.Ctx) error {
 	if err := s.eventRepository.Delete(ctx, id); err != nil {
 		return mapRepoError(err)
 	}
+
+	s.invalidateEventCache(ctx, id)
 
 	return helper.NoContent(c)
 }
