@@ -15,6 +15,7 @@ type RegistrationRepository interface {
 	WithTx(tx DBTX) RegistrationRepository
 	Create(ctx context.Context, reg *model.Registration) error
 	GetByID(ctx context.Context, id int) (*model.Registration, error)
+	CountApprovedByEvent(ctx context.Context, eventID int) (int, error)
 }
 
 type registrationRepository struct {
@@ -73,4 +74,17 @@ func (r *registrationRepository) GetByID(ctx context.Context, id int) (*model.Re
 		return nil, err
 	}
 	return &reg, nil
+}
+
+func (r *registrationRepository) CountApprovedByEvent(ctx context.Context, eventID int) (int, error) {
+	query := `
+		SELECT COUNT(*)
+		FROM registrations
+		WHERE event_id = $1 AND status = $2
+	`
+	var count int
+	if err := r.db.QueryRow(ctx, query, eventID, model.StatusApproved).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
 }
