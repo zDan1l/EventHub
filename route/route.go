@@ -27,6 +27,7 @@ type Dependencies struct {
 	AuthService         *service.AuthService
 	EventService        *service.EventService
 	CategoryService     *service.CategoryService
+	RegistrationService *service.RegistrationService
 	NotificationService *service.NotificationService
 }
 
@@ -42,6 +43,7 @@ func Setup(app *fiber.App, deps Dependencies) {
 	registerAuthRoutes(v1, deps)
 	registerEventRoutes(v1, deps)
 	registerCategoryRoutes(v1, deps)
+	registerRegistrationRoutes(v1, deps)
 	registerNotificationRoutes(v1, deps)
 }
 
