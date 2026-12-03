@@ -1,24 +1,38 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
+	"time"
 
 	"eventhub/app/model"
 	"eventhub/app/repository"
 	"eventhub/helper"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+const (
+	eventListCacheTTL   = 60 * time.Second
+	eventDetailCacheTTL = 5 * time.Minute
 )
 
 type EventService struct {
 	eventRepository repository.EventRepository
+	eventCache      repository.EventCacheRepository
 }
 
-func NewEventService(eventRepository repository.EventRepository) *EventService {
-	return &EventService{eventRepository: eventRepository}
+func NewEventService(eventRepository repository.EventRepository, eventCaches ...repository.EventCacheRepository) *EventService {
+	service := &EventService{eventRepository: eventRepository}
+	if len(eventCaches) > 0 {
+		service.eventCache = eventCaches[0]
+	}
+	return service
 }
 
 func (s *EventService) CreateEvent(c *fiber.Ctx) error {
@@ -79,13 +93,31 @@ func (s *EventService) GetAllEvents(c *fiber.Ctx) error {
 		responses = append(responses, *toEventResponse(&events[i]))
 	}
 
-	return helper.Success(c, fiber.StatusOK, "daftar event", responses)
+	if s.eventCache != nil {
+		data := &repository.EventListCache{Items: responses, Total: total}
+		if cacheErr := s.eventCache.SetList(ctx, filter, data, eventListCacheTTL); cacheErr != nil {
+			log.Printf("event cache: gagal menulis daftar event: %v", cacheErr)
+		}
+	}
+
+	return helper.SuccessList(c, "daftar event", responses, helper.BuildMeta(filter.Page, filter.Limit, total))
 }
 
 func (s *EventService) GetEventByID(c *fiber.Ctx) error {
 	id, err := eventID(c)
 	if err != nil {
-		return helper.BadRequest("id event tidak valid")
+		return err
+	}
+
+	ctx := c.UserContext()
+
+	if s.eventCache != nil {
+		cached, cacheErr := s.eventCache.GetDetail(ctx, id)
+		if cacheErr != nil {
+			log.Printf("event cache: gagal membaca detail event %d: %v", id, cacheErr)
+		} else if cached != nil {
+			return helper.Success(c, fiber.StatusOK, "detail event", cached)
+		}
 	}
 
 	event, err := s.eventRepository.GetByID(ctx, id)
@@ -93,7 +125,15 @@ func (s *EventService) GetEventByID(c *fiber.Ctx) error {
 		return mapRepoError(err)
 	}
 
-	return helper.Success(c, fiber.StatusOK, "detail event", toEventResponse(event))
+	response := toEventResponse(event)
+
+	if s.eventCache != nil {
+		if cacheErr := s.eventCache.SetDetail(ctx, id, response, eventDetailCacheTTL); cacheErr != nil {
+			log.Printf("event cache: gagal menulis detail event %d: %v", id, cacheErr)
+		}
+	}
+
+	return helper.Success(c, fiber.StatusOK, "detail event", response)
 }
 
 func (s *EventService) UpdateEvent(c *fiber.Ctx) error {
