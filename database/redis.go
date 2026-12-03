@@ -22,8 +22,7 @@ func NewRedis(cfg *config.Config) (*redis.Client, error) {
 	defer cancel()
 
 	if err := client.Ping(ctx).Err(); err != nil {
-		_ = client.Close()
-		return nil, fmt.Errorf("ping redis: %w", err)
+		return client, fmt.Errorf("ping redis: %w", err)
 	}
 
 	log.Println("database: koneksi Redis berhasil")
