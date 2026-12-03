@@ -210,6 +210,48 @@ func (s *RegistrationService) Reject(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "pendaftaran ditolak", updated.ToResponse())
 }
 
+func (s *RegistrationService) Cancel(c *fiber.Ctx) error {
+	claims, ok := helper.CurrentUser(c)
+	if !ok {
+		return helper.Unauthorized("tidak terautentikasi")
+	}
+
+	regID, err := parsePositiveID(c.Params("id"), "id pendaftaran tidak valid")
+	if err != nil {
+		return err
+	}
+
+	ctx := c.UserContext()
+
+	reg, err := s.registrations.GetByID(ctx, regID)
+	if err != nil {
+		return mapRegistrationRepoError(err)
+	}
+
+	if reg.UserID != claims.UserID {
+		return helper.Forbidden("tidak memiliki akses untuk membatalkan pendaftaran ini")
+	}
+
+	event, err := s.events.GetByID(ctx, reg.EventID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return helper.NotFound("event tidak ditemukan")
+		}
+		return helper.Internal(err)
+	}
+
+	if err := validateCancelByParticipant(reg.Status, event.StartTime, time.Now()); err != nil {
+		return err
+	}
+
+	updated, err := s.registrations.UpdateStatus(ctx, regID, model.StatusCancelled)
+	if err != nil {
+		return mapRegistrationRepoError(err)
+	}
+
+	return helper.Success(c, fiber.StatusOK, "pendaftaran berhasil dibatalkan", updated.ToResponse())
+}
+
 func (s *RegistrationService) publishNotification(ctx context.Context, job model.NotificationJob) {
 	if s.notifier == nil {
 		return
