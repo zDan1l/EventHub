@@ -32,6 +32,7 @@ func (s *EventService) CreateEvent(c *fiber.Ctx) error {
 	}
 
 	event := &model.Event{
+		CategoryID:  req.CategoryID,
 		Title:       req.Title,
 		Description: req.Description,
 		Location:    req.Location,
@@ -41,17 +42,34 @@ func (s *EventService) CreateEvent(c *fiber.Ctx) error {
 		IsActive:    req.IsActive,
 	}
 
-	if err := s.eventRepository.Create(c.UserContext(), event); err != nil {
+	ctx := c.UserContext()
+	if err := s.eventRepository.Create(ctx, event); err != nil {
 		return mapRepoError(err)
 	}
 
 	location := fmt.Sprintf("/api/v1/events/%d", event.ID)
 
-	return helper.Created(c, "event berhasil dibuat", toEventResponse(event), location)
+	return helper.Created(c, "event berhasil dibuat", toEventResponse(responseEvent), location)
 }
 
 func (s *EventService) GetAllEvents(c *fiber.Ctx) error {
-	events, err := s.eventRepository.GetAll(c.UserContext())
+	filter, err := buildEventListFilter(c)
+	if err != nil {
+		return err
+	}
+
+	ctx := c.UserContext()
+
+	if s.eventCache != nil {
+		cached, cacheErr := s.eventCache.GetList(ctx, filter)
+		if cacheErr != nil {
+			log.Printf("event cache: gagal membaca daftar event: %v", cacheErr)
+		} else if cached != nil {
+			return helper.SuccessList(c, "daftar event", cached.Items, helper.BuildMeta(filter.Page, filter.Limit, cached.Total))
+		}
+	}
+
+	events, total, err := s.eventRepository.GetAll(ctx, filter)
 	if err != nil {
 		return mapRepoError(err)
 	}
@@ -65,12 +83,12 @@ func (s *EventService) GetAllEvents(c *fiber.Ctx) error {
 }
 
 func (s *EventService) GetEventByID(c *fiber.Ctx) error {
-	id, err := strconv.Atoi(c.Params("id"))
+	id, err := eventID(c)
 	if err != nil {
 		return helper.BadRequest("id event tidak valid")
 	}
 
-	event, err := s.eventRepository.GetByID(c.UserContext(), id)
+	event, err := s.eventRepository.GetByID(ctx, id)
 	if err != nil {
 		return mapRepoError(err)
 	}
@@ -79,9 +97,9 @@ func (s *EventService) GetEventByID(c *fiber.Ctx) error {
 }
 
 func (s *EventService) UpdateEvent(c *fiber.Ctx) error {
-	id, err := strconv.Atoi(c.Params("id"))
+	id, err := eventID(c)
 	if err != nil {
-		return helper.BadRequest("id event tidak valid")
+		return err
 	}
 
 	var req model.UpdateEventRequest
@@ -93,11 +111,16 @@ func (s *EventService) UpdateEvent(c *fiber.Ctx) error {
 		return err
 	}
 
-	event, err := s.eventRepository.GetByID(c.UserContext(), id)
+	ctx := c.UserContext()
+
+	event, err := s.eventRepository.GetByID(ctx, id)
 	if err != nil {
 		return mapRepoError(err)
 	}
 
+	if req.CategoryID != nil {
+		event.CategoryID = req.CategoryID
+	}
 	if req.Title != nil {
 		event.Title = *req.Title
 	}
@@ -120,7 +143,7 @@ func (s *EventService) UpdateEvent(c *fiber.Ctx) error {
 		event.IsActive = *req.IsActive
 	}
 
-	if err := s.eventRepository.Update(c.UserContext(), event); err != nil {
+	if err := s.eventRepository.Update(ctx, event); err != nil {
 		return mapRepoError(err)
 	}
 
@@ -128,16 +151,83 @@ func (s *EventService) UpdateEvent(c *fiber.Ctx) error {
 }
 
 func (s *EventService) DeleteEvent(c *fiber.Ctx) error {
-	id, err := strconv.Atoi(c.Params("id"))
+	id, err := eventID(c)
 	if err != nil {
-		return helper.BadRequest("id event tidak valid")
+		return err
 	}
 
-	if err := s.eventRepository.Delete(c.UserContext(), id); err != nil {
+	ctx := c.UserContext()
+	if err := s.eventRepository.Delete(ctx, id); err != nil {
 		return mapRepoError(err)
 	}
 
 	return helper.NoContent(c)
+}
+
+func (s *EventService) invalidateEventCache(ctx context.Context, id int) {
+	if s.eventCache == nil {
+		return
+	}
+
+	if err := s.eventCache.Invalidate(ctx, id); err != nil {
+		log.Printf("event cache: gagal invalidasi event %d: %v", id, err)
+	}
+}
+
+func buildEventListFilter(c *fiber.Ctx) (model.EventListFilter, error) {
+	page, limit := helper.ParsePagination(c)
+	filter := model.EventListFilter{
+		Q:        strings.TrimSpace(c.Query("q")),
+		Category: strings.TrimSpace(c.Query("category")),
+		Page:     page,
+		Limit:    limit,
+		Offset:   (page - 1) * limit,
+	}
+
+	if raw := strings.TrimSpace(c.Query("from")); raw != "" {
+		value, err := parseEventTime(raw, false)
+		if err != nil {
+			return filter, helper.BadRequest("format from tidak valid, gunakan RFC3339 atau YYYY-MM-DD")
+		}
+		filter.From = &value
+	}
+
+	if raw := strings.TrimSpace(c.Query("to")); raw != "" {
+		value, err := parseEventTime(raw, true)
+		if err != nil {
+			return filter, helper.BadRequest("format to tidak valid, gunakan RFC3339 atau YYYY-MM-DD")
+		}
+		filter.To = &value
+	}
+
+	if filter.From != nil && filter.To != nil && filter.From.After(*filter.To) {
+		return filter, helper.BadRequest("rentang waktu tidak valid: from lebih besar dari to")
+	}
+
+	return filter, nil
+}
+
+func parseEventTime(raw string, endOfDay bool) (time.Time, error) {
+	if value, err := time.Parse(time.RFC3339, raw); err == nil {
+		return value, nil
+	}
+
+	if value, err := time.Parse("2006-01-02", raw); err == nil {
+		if endOfDay {
+			value = value.Add(24*time.Hour - time.Nanosecond)
+		}
+		return value, nil
+	}
+
+	return time.Time{}, fmt.Errorf("waktu tidak valid: %s", raw)
+}
+
+func eventID(c *fiber.Ctx) (int, error) {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil || id <= 0 {
+		return 0, helper.BadRequest("id event tidak valid")
+	}
+	return id, nil
 }
 
 func validateEventInput(title string, quota int) error {
@@ -180,19 +270,27 @@ func mapRepoError(err error) error {
 	if errors.Is(err, repository.ErrNotFound) {
 		return helper.NotFound("event tidak ditemukan")
 	}
+
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+		return helper.BadRequest("kategori tidak ditemukan")
+	}
+
 	return helper.Internal(err)
 }
 
 func toEventResponse(event *model.Event) *model.EventResponse {
 	return &model.EventResponse{
-		ID:          event.ID,
-		Title:       event.Title,
-		Description: event.Description,
-		Location:    event.Location,
-		StartTime:   event.StartTime,
-		EndTime:     event.EndTime,
-		Quota:       event.Quota,
-		IsActive:    event.IsActive,
-		CreatedAt:   event.CreatedAt,
+		ID:             event.ID,
+		Category:       event.Category,
+		Title:          event.Title,
+		Description:    event.Description,
+		Location:       event.Location,
+		StartTime:      event.StartTime,
+		EndTime:        event.EndTime,
+		Quota:          event.Quota,
+		RemainingQuota: event.RemainingQuota,
+		IsActive:       event.IsActive,
+		CreatedAt:      event.CreatedAt,
 	}
 }
