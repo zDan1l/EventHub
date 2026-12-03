@@ -266,6 +266,29 @@ func (s *RegistrationService) MyRegistrations(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "riwayat pendaftaran", items)
 }
 
+func (s *RegistrationService) ListParticipants(c *fiber.Ctx) error {
+	eventID, err := parsePositiveID(c.Params("id"), "id event tidak valid")
+	if err != nil {
+		return err
+	}
+
+	ctx := c.UserContext()
+
+	if _, err := s.events.GetByID(ctx, eventID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return helper.NotFound("event tidak ditemukan")
+		}
+		return helper.Internal(err)
+	}
+
+	items, err := s.registrations.ListByEvent(ctx, eventID)
+	if err != nil {
+		return helper.Internal(err)
+	}
+
+	return helper.Success(c, fiber.StatusOK, "daftar peserta event", items)
+}
+
 func (s *RegistrationService) publishNotification(ctx context.Context, job model.NotificationJob) {
 	if s.notifier == nil {
 		return
