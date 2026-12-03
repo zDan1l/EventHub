@@ -252,6 +252,20 @@ func (s *RegistrationService) Cancel(c *fiber.Ctx) error {
 	return helper.Success(c, fiber.StatusOK, "pendaftaran berhasil dibatalkan", updated.ToResponse())
 }
 
+func (s *RegistrationService) MyRegistrations(c *fiber.Ctx) error {
+	claims, ok := helper.CurrentUser(c)
+	if !ok {
+		return helper.Unauthorized("tidak terautentikasi")
+	}
+
+	items, err := s.registrations.ListByUser(c.UserContext(), claims.UserID)
+	if err != nil {
+		return helper.Internal(err)
+	}
+
+	return helper.Success(c, fiber.StatusOK, "riwayat pendaftaran", items)
+}
+
 func (s *RegistrationService) publishNotification(ctx context.Context, job model.NotificationJob) {
 	if s.notifier == nil {
 		return
