@@ -16,6 +16,8 @@ type RegistrationRepository interface {
 	Create(ctx context.Context, reg *model.Registration) error
 	GetByID(ctx context.Context, id int) (*model.Registration, error)
 	CountApprovedByEvent(ctx context.Context, eventID int) (int, error)
+	ListByEvent(ctx context.Context, eventID int) ([]model.EventParticipantResponse, error)
+	ListByUser(ctx context.Context, userID int) ([]model.MyRegistrationResponse, error)
 }
 
 type registrationRepository struct {
@@ -87,4 +89,76 @@ func (r *registrationRepository) CountApprovedByEvent(ctx context.Context, event
 		return 0, err
 	}
 	return count, nil
+}
+
+func (r *registrationRepository) ListByEvent(ctx context.Context, eventID int) ([]model.EventParticipantResponse, error) {
+	query := `
+		SELECT r.id, r.user_id, u.name, u.email, r.ticket_code, r.status, r.created_at, r.updated_at
+		FROM registrations r
+		JOIN users u ON u.id = r.user_id
+		WHERE r.event_id = $1
+		ORDER BY r.created_at DESC
+	`
+	rows, err := r.db.Query(ctx, query, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]model.EventParticipantResponse, 0)
+	for rows.Next() {
+		var item model.EventParticipantResponse
+		if err := rows.Scan(
+			&item.ID,
+			&item.UserID,
+			&item.UserName,
+			&item.UserEmail,
+			&item.TicketCode,
+			&item.Status,
+			&item.CreatedAt,
+			&item.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+
+	return items, rows.Err()
+}
+
+func (r *registrationRepository) ListByUser(ctx context.Context, userID int) ([]model.MyRegistrationResponse, error) {
+	query := `
+		SELECT r.id, r.event_id, e.title, e.location, e.start_time, e.end_time, r.ticket_code, r.status, r.created_at, r.updated_at
+		FROM registrations r
+		JOIN events e ON e.id = r.event_id
+		WHERE r.user_id = $1
+		ORDER BY r.created_at DESC
+	`
+	rows, err := r.db.Query(ctx, query, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]model.MyRegistrationResponse, 0)
+	for rows.Next() {
+		var item model.MyRegistrationResponse
+		if err := rows.Scan(
+			&item.ID,
+			&item.EventID,
+			&item.EventTitle,
+			&item.EventLocation,
+			&item.EventStart,
+			&item.EventEnd,
+			&item.TicketCode,
+			&item.Status,
+			&item.CreatedAt,
+			&item.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+
+	return items, rows.Err()
 }
