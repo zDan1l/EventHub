@@ -15,6 +15,7 @@ type RegistrationRepository interface {
 	WithTx(tx DBTX) RegistrationRepository
 	Create(ctx context.Context, reg *model.Registration) error
 	GetByID(ctx context.Context, id int) (*model.Registration, error)
+	GetByTicketCode(ctx context.Context, ticketCode string) (*model.Registration, error)
 	CountApprovedByEvent(ctx context.Context, eventID int) (int, error)
 	ListByEvent(ctx context.Context, eventID int) ([]model.EventParticipantResponse, error)
 	ListByUser(ctx context.Context, userID int) ([]model.MyRegistrationResponse, error)
@@ -62,6 +63,31 @@ func (r *registrationRepository) GetByID(ctx context.Context, id int) (*model.Re
 	`
 	var reg model.Registration
 	err := r.db.QueryRow(ctx, query, id).Scan(
+		&reg.ID,
+		&reg.UserID,
+		&reg.EventID,
+		&reg.TicketCode,
+		&reg.Status,
+		&reg.CreatedAt,
+		&reg.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &reg, nil
+}
+
+func (r *registrationRepository) GetByTicketCode(ctx context.Context, ticketCode string) (*model.Registration, error) {
+	query := `
+		SELECT id, user_id, event_id, ticket_code, status, created_at, updated_at
+		FROM registrations
+		WHERE ticket_code = $1
+	`
+	var reg model.Registration
+	err := r.db.QueryRow(ctx, query, ticketCode).Scan(
 		&reg.ID,
 		&reg.UserID,
 		&reg.EventID,

@@ -62,7 +62,7 @@ func (r *eventRepository) GetAll(ctx context.Context, filter model.EventListFilt
 		return nil, 0, err
 	}
 
-	hasRegistrations, err := r.hasRegistrations(ctx)
+	hasRegistrations, err := r.registrationsTableExists(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -100,7 +100,7 @@ func (r *eventRepository) GetAll(ctx context.Context, filter model.EventListFilt
 }
 
 func (r *eventRepository) GetByID(ctx context.Context, id int) (*model.Event, error) {
-	hasRegistrations, err := r.hasRegistrations(ctx)
+	hasRegistrations, err := r.registrationsTableExists(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -248,9 +248,7 @@ func eventSelectColumns(hasRegistrations bool) string {
 		` + remainingQuota
 }
 
-// hasRegistrations menjaga endpoint event tetap bisa dipakai sebelum tabel
-// registrations dari fitur pendaftaran tersedia di database.
-func (r *eventRepository) hasRegistrations(ctx context.Context) (bool, error) {
+func (r *eventRepository) registrationsTableExists(ctx context.Context) (bool, error) {
 	var exists bool
 	err := r.db.QueryRow(ctx, `SELECT to_regclass('public.registrations') IS NOT NULL`).Scan(&exists)
 	if err != nil {
