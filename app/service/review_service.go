@@ -111,7 +111,35 @@ func (s *ReviewService) Create(c *fiber.Ctx) error {
 	return helper.Created(c, "ulasan berhasil dibuat", review, location)
 }
 
+func (s *ReviewService) List(c *fiber.Ctx) error {
+	eventID, err := eventID(c)
+	if err != nil {
+		return err
+	}
 
+	page, limit := helper.ParsePagination(c)
+	ctx := c.UserContext()
+
+	if _, err := s.events.GetByID(ctx, eventID); err != nil {
+		return mapReviewEventError(err)
+	}
+
+	reviews, total, err := s.reviews.ListByEvent(ctx, eventID, page, limit)
+	if err != nil {
+		return helper.Internal(err)
+	}
+
+	averageRating, err := s.reviews.AverageRating(ctx, eventID)
+	if err != nil {
+		return helper.Internal(err)
+	}
+
+	if reviews == nil {
+		reviews = make([]model.Review, 0)
+	}
+
+	return helper.SuccessList(c, "daftar ulasan", reviews, helper.BuildMeta(page, limit, total), averageRating)
+}
 
 func validateReviewInput(req *model.CreateReviewRequest) error {
 	fields := map[string]string{}
