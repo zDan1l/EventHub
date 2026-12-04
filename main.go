@@ -61,9 +61,11 @@ func runAPI(cfg *config.Config, db *pgxpool.Pool) {
 
 	redisClient, err := database.NewRedis(cfg)
 	if err != nil {
-		log.Fatalf("gagal koneksi redis: %v", err)
+		log.Printf("peringatan: Redis tidak tersedia, cache event dinonaktifkan sementara: %v", err)
 	}
-	defer redisClient.Close()
+	if redisClient != nil {
+		defer redisClient.Close()
+	}
 
 	jwtManager := helper.NewJWTManager(
 		cfg.JWTAccessSecret,
@@ -80,6 +82,7 @@ func runAPI(cfg *config.Config, db *pgxpool.Pool) {
 	userRepository := repository.NewUserRepository(db)
 	tokenRepository := repository.NewTokenRepository(redisClient)
 	eventRepository := repository.NewEventRepository(db)
+	eventCacheRepository := repository.NewEventCacheRepository(redisClient)
 	categoryRepository := repository.NewCategoryRepository(db)
 	notificationRepository := repository.NewNotificationRepository(db)
 
@@ -90,7 +93,7 @@ func runAPI(cfg *config.Config, db *pgxpool.Pool) {
 		TokenRepository:     tokenRepository,
 		LoginRateLimit:      loginRateLimit,
 		AuthService:         service.NewAuthService(userRepository, tokenRepository, jwtManager),
-		EventService:        service.NewEventService(eventRepository),
+		EventService:        service.NewEventService(eventRepository, eventCacheRepository),
 		CategoryService:     service.NewCategoryService(categoryRepository),
 		NotificationService: service.NewNotificationService(notificationRepository),
 	}
