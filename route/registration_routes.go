@@ -12,9 +12,8 @@ func registerRegistrationRoutes(router fiber.Router, deps Dependencies) {
 	peserta := middleware.RequireRole(helper.RolePeserta)
 	panitia := middleware.RequireRole(helper.RolePanitia)
 
-	events := router.Group("/events", authed)
-	events.Post("/:id/registrations", peserta, deps.RegistrationService.Register)
-	events.Get("/:id/registrations", panitia, deps.RegistrationService.ListParticipants)
+	router.Post("/events/:id/registrations", authed, peserta, deps.RegistrationService.Register)
+	router.Get("/events/:id/registrations", authed, panitia, deps.RegistrationService.ListParticipants)
 
 	registrations := router.Group("/registrations", authed)
 	registrations.Get("/me", peserta, deps.RegistrationService.MyRegistrations)

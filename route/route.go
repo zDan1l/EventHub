@@ -28,7 +28,9 @@ type Dependencies struct {
 	EventService        *service.EventService
 	CategoryService     *service.CategoryService
 	RegistrationService *service.RegistrationService
+	AttendanceService   *service.AttendanceService
 	NotificationService *service.NotificationService
+	ReviewService       *service.ReviewService
 }
 
 // Setup mendaftarkan seluruh endpoint di bawah /api/v1.
@@ -44,7 +46,9 @@ func Setup(app *fiber.App, deps Dependencies) {
 	registerEventRoutes(v1, deps)
 	registerCategoryRoutes(v1, deps)
 	registerRegistrationRoutes(v1, deps)
+	registerAttendanceRoutes(v1, deps)
 	registerNotificationRoutes(v1, deps)
+	registerReviewRoutes(v1, deps)
 }
 
 func healthCheck(pool *pgxpool.Pool, mongoClient *mongo.Client) fiber.Handler {

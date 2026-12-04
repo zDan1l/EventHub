@@ -85,17 +85,43 @@ func runAPI(cfg *config.Config, db *pgxpool.Pool) {
 	eventCacheRepository := repository.NewEventCacheRepository(redisClient)
 	categoryRepository := repository.NewCategoryRepository(db)
 	notificationRepository := repository.NewNotificationRepository(db)
+	registrationRepository := repository.NewRegistrationRepository(db)
+	attendanceRepository := repository.NewAttendanceRepository(db)
+	reviewRepository := repository.NewReviewRepository(mongoClient.Database(cfg.MongoDatabase))
+	asynqClient := config.NewAsynqClient(cfg)
+	defer asynqClient.Close()
+
+	indexCtx, cancelIndex := context.WithTimeout(context.Background(), 10*time.Second)
+	err = reviewRepository.EnsureIndexes(indexCtx)
+	cancelIndex()
+	if err != nil {
+		log.Fatalf("gagal membuat indeks review: %v", err)
+	}
 
 	deps := route.Dependencies{
-		DB:                  db,
-		Mongo:               mongoClient,
-		JWT:                 jwtManager,
-		TokenRepository:     tokenRepository,
-		LoginRateLimit:      loginRateLimit,
-		AuthService:         service.NewAuthService(userRepository, tokenRepository, jwtManager),
-		EventService:        service.NewEventService(eventRepository, eventCacheRepository),
-		CategoryService:     service.NewCategoryService(categoryRepository),
+		DB:              db,
+		Mongo:           mongoClient,
+		JWT:             jwtManager,
+		TokenRepository: tokenRepository,
+		LoginRateLimit:  loginRateLimit,
+		AuthService:     service.NewAuthService(userRepository, tokenRepository, jwtManager),
+		EventService:    service.NewEventService(eventRepository, eventCacheRepository),
+		CategoryService: service.NewCategoryService(categoryRepository),
+		RegistrationService: service.NewRegistrationService(
+			registrationRepository,
+			eventRepository,
+			repository.NewTxManager(db),
+			redisClient,
+			service.NewNotificationPublisher(asynqClient),
+		),
+		AttendanceService: service.NewAttendanceService(
+			attendanceRepository,
+			registrationRepository,
+			eventRepository,
+			service.NewNotificationPublisher(asynqClient),
+		),
 		NotificationService: service.NewNotificationService(notificationRepository),
+		ReviewService:       service.NewReviewService(reviewRepository, eventRepository, attendanceRepository, userRepository),
 	}
 
 	app := config.NewApp(cfg, deps)
