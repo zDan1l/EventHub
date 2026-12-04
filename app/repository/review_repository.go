@@ -17,8 +17,10 @@ var ErrReviewDuplicate = errors.New("review untuk event ini sudah ada")
 
 type ReviewRepository interface {
 	Create(ctx context.Context, review *model.Review) error
+	ExistsByEventAndUser(ctx context.Context, eventID, userID int) (bool, error)
 	ListByEvent(ctx context.Context, eventID, page, limit int) ([]model.Review, int, error)
 	AverageRating(ctx context.Context, eventID int) (float64, error)
+	EnsureIndexes(ctx context.Context) error
 }
 
 type reviewRepository struct {
@@ -47,6 +49,17 @@ func (r *reviewRepository) Create(ctx context.Context, review *model.Review) err
 	}
 
 	return nil
+}
+
+func (r *reviewRepository) ExistsByEventAndUser(ctx context.Context, eventID, userID int) (bool, error) {
+	filter := bson.M{"event_id": eventID, "user_id": userID}
+
+	total, err := r.collection.CountDocuments(ctx, filter, options.Count().SetLimit(1))
+	if err != nil {
+		return false, err
+	}
+
+	return total > 0, nil
 }
 
 func (r *reviewRepository) ListByEvent(ctx context.Context, eventID, page, limit int) ([]model.Review, int, error) {
@@ -119,3 +132,14 @@ func (r *reviewRepository) AverageRating(ctx context.Context, eventID int) (floa
 	return 0, nil
 }
 
+func (r *reviewRepository) EnsureIndexes(ctx context.Context) error {
+	_, err := r.collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{
+			{Key: "event_id", Value: 1},
+			{Key: "user_id", Value: 1},
+		},
+		Options: options.Index().SetUnique(true).SetName("uniq_event_user_review"),
+	})
+
+	return err
+}
