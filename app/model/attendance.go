@@ -28,3 +28,11 @@ type AttendanceResponse struct {
 	CheckedInByName string    `json:"checked_in_by_name,omitempty"`
 	CheckedInAt     time.Time `json:"checked_in_at"`
 }
+
+// AttendanceRecapResponse adalah rekap kehadiran peserta pada satu event.
+type AttendanceRecapResponse struct {
+	EventID        int                  `json:"event_id"`
+	ApprovedCount  int                  `json:"approved_count"`
+	CheckedInCount int                  `json:"checked_in_count"`
+	Attendances    []AttendanceResponse `json:"attendances"`
+}
