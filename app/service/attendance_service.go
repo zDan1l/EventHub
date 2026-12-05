@@ -74,7 +74,7 @@ func (s *AttendanceService) CheckIn(c *fiber.Ctx) error {
 	}
 
 	if reg.EventID != eventID {
-		return helper.NotFound("tiket tidak ditemukan pada event ini")
+		return helper.BadRequest("kode tiket milik event lain")
 	}
 
 	if reg.Status != model.StatusApproved {
@@ -132,6 +132,11 @@ func (s *AttendanceService) List(c *fiber.Ctx) error {
 		return mapAttendanceEventError(err)
 	}
 
+	approvedCount, err := s.registrations.CountApprovedByEvent(ctx, eventID)
+	if err != nil {
+		return helper.Internal(err)
+	}
+
 	items, err := s.attendances.ListByEvent(ctx, eventID)
 	if err != nil {
 		return helper.Internal(err)
@@ -141,7 +146,14 @@ func (s *AttendanceService) List(c *fiber.Ctx) error {
 		items = make([]model.AttendanceResponse, 0)
 	}
 
-	return helper.Success(c, fiber.StatusOK, "rekap kehadiran event", items)
+	recap := model.AttendanceRecapResponse{
+		EventID:        eventID,
+		ApprovedCount:  approvedCount,
+		CheckedInCount: len(items),
+		Attendances:    items,
+	}
+
+	return helper.Success(c, fiber.StatusOK, "rekap kehadiran event", recap)
 }
 
 func (s *AttendanceService) publishNotification(ctx context.Context, job model.NotificationJob) {
