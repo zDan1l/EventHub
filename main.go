@@ -88,15 +88,23 @@ func runAPI(cfg *config.Config, db *pgxpool.Pool) {
 	registrationRepository := repository.NewRegistrationRepository(db)
 	attendanceRepository := repository.NewAttendanceRepository(db)
 	reviewRepository := repository.NewReviewRepository(mongoClient.Database(cfg.MongoDatabase))
+	activityLogRepository := repository.NewActivityLogRepository(mongoClient.Database(cfg.MongoDatabase))
+	activityLogService := service.NewActivityLogService(activityLogRepository)
+	// Stub recorder: nanti diteruskan ke service yang mencatat aksi masing-masing.
+	activityRecorder := service.NewActivityRecorder(activityLogRepository)
 	asynqClient := config.NewAsynqClient(cfg)
 	defer asynqClient.Close()
 
 	indexCtx, cancelIndex := context.WithTimeout(context.Background(), 10*time.Second)
-	err = reviewRepository.EnsureIndexes(indexCtx)
-	cancelIndex()
-	if err != nil {
+	if err := reviewRepository.EnsureIndexes(indexCtx); err != nil {
+		cancelIndex()
 		log.Fatalf("gagal membuat indeks review: %v", err)
 	}
+	if err := activityLogRepository.EnsureIndexes(indexCtx); err != nil {
+		cancelIndex()
+		log.Fatalf("gagal membuat indeks activity log: %v", err)
+	}
+	cancelIndex()
 
 	deps := route.Dependencies{
 		DB:              db,
@@ -122,6 +130,8 @@ func runAPI(cfg *config.Config, db *pgxpool.Pool) {
 		),
 		NotificationService: service.NewNotificationService(notificationRepository),
 		ReviewService:       service.NewReviewService(reviewRepository, eventRepository, attendanceRepository, userRepository),
+		ActivityLogService:  activityLogService,
+		ActivityRecorder:    activityRecorder,
 	}
 
 	app := config.NewApp(cfg, deps)
