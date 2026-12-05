@@ -32,10 +32,6 @@ type Dependencies struct {
 	NotificationService *service.NotificationService
 	ReviewService       *service.ReviewService
 	ActivityLogService  *service.ActivityLogService
-
-	// ActivityRecorder disiapkan sebagai stub untuk service lain yang nanti
-	// akan memanggil Record(...) pada aksi masing-masing.
-	ActivityRecorder service.ActivityRecorder
 }
 
 // Setup mendaftarkan seluruh endpoint di bawah /api/v1.

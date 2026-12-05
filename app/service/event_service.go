@@ -25,10 +25,15 @@ const (
 type EventService struct {
 	eventRepository repository.EventRepository
 	eventCache      repository.EventCacheRepository
+	activity        ActivityRecorder
 }
 
-func NewEventService(eventRepository repository.EventRepository, eventCaches ...repository.EventCacheRepository) *EventService {
-	service := &EventService{eventRepository: eventRepository}
+func NewEventService(
+	eventRepository repository.EventRepository,
+	activity ActivityRecorder,
+	eventCaches ...repository.EventCacheRepository,
+) *EventService {
+	service := &EventService{eventRepository: eventRepository, activity: activity}
 	if len(eventCaches) > 0 {
 		service.eventCache = eventCaches[0]
 	}
@@ -62,6 +67,13 @@ func (s *EventService) CreateEvent(c *fiber.Ctx) error {
 	}
 
 	s.invalidateEventCache(ctx, event.ID)
+
+	recordActivity(s.activity, c, model.ActivityEntry{
+		Action:     model.ActionEventCreated,
+		EntityType: model.EntityEvent,
+		EntityID:   event.ID,
+		After:      eventActivitySnapshot(event),
+	})
 
 	responseEvent := event
 	if created, err := s.eventRepository.GetByID(ctx, event.ID); err == nil {
@@ -167,6 +179,8 @@ func (s *EventService) UpdateEvent(c *fiber.Ctx) error {
 		return mapRepoError(err)
 	}
 
+	before := eventActivitySnapshot(event)
+
 	if req.CategoryID != nil {
 		event.CategoryID = req.CategoryID
 	}
@@ -198,6 +212,14 @@ func (s *EventService) UpdateEvent(c *fiber.Ctx) error {
 
 	s.invalidateEventCache(ctx, id)
 
+	recordActivity(s.activity, c, model.ActivityEntry{
+		Action:     model.ActionEventUpdated,
+		EntityType: model.EntityEvent,
+		EntityID:   event.ID,
+		Before:     before,
+		After:      eventActivitySnapshot(event),
+	})
+
 	responseEvent := event
 	if updated, err := s.eventRepository.GetByID(ctx, id); err == nil {
 		responseEvent = updated
@@ -213,11 +235,23 @@ func (s *EventService) DeleteEvent(c *fiber.Ctx) error {
 	}
 
 	ctx := c.UserContext()
+	event, err := s.eventRepository.GetByID(ctx, id)
+	if err != nil {
+		return mapRepoError(err)
+	}
+
 	if err := s.eventRepository.Delete(ctx, id); err != nil {
 		return mapRepoError(err)
 	}
 
 	s.invalidateEventCache(ctx, id)
+
+	recordActivity(s.activity, c, model.ActivityEntry{
+		Action:     model.ActionEventDeleted,
+		EntityType: model.EntityEvent,
+		EntityID:   id,
+		Before:     eventActivitySnapshot(event),
+	})
 
 	return helper.NoContent(c)
 }
@@ -335,6 +369,19 @@ func mapRepoError(err error) error {
 	}
 
 	return helper.Internal(err)
+}
+
+func eventActivitySnapshot(event *model.Event) map[string]any {
+	return map[string]any{
+		"category_id": event.CategoryID,
+		"title":       event.Title,
+		"description": event.Description,
+		"location":    event.Location,
+		"start_time":  event.StartTime,
+		"end_time":    event.EndTime,
+		"quota":       event.Quota,
+		"is_active":   event.IsActive,
+	}
 }
 
 func toEventResponse(event *model.Event) *model.EventResponse {
