@@ -26,6 +26,13 @@ func NewActivityRecorder(activities repository.ActivityLogRepository) ActivityRe
 	return &activityRecorder{activities: activities}
 }
 
+func recordActivity(recorder ActivityRecorder, c *fiber.Ctx, entry model.ActivityEntry) {
+	if recorder == nil {
+		return
+	}
+	recorder.Record(c, entry)
+}
+
 func (r *activityRecorder) Record(c *fiber.Ctx, entry model.ActivityEntry) {
 	if r == nil || r.activities == nil {
 		return

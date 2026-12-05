@@ -15,10 +15,14 @@ import (
 
 type CategoryService struct {
 	categoryRepository repository.CategoryRepository
+	activity           ActivityRecorder
 }
 
-func NewCategoryService(categoryRepository repository.CategoryRepository) *CategoryService {
-	return &CategoryService{categoryRepository: categoryRepository}
+func NewCategoryService(
+	categoryRepository repository.CategoryRepository,
+	activity ActivityRecorder,
+) *CategoryService {
+	return &CategoryService{categoryRepository: categoryRepository, activity: activity}
 }
 
 func (s *CategoryService) CreateCategory(c *fiber.Ctx) error {
@@ -37,6 +41,13 @@ func (s *CategoryService) CreateCategory(c *fiber.Ctx) error {
 	if err := s.categoryRepository.Create(c.UserContext(), category); err != nil {
 		return mapCategoryRepoError(err)
 	}
+
+	recordActivity(s.activity, c, model.ActivityEntry{
+		Action:     model.ActionCategoryCreated,
+		EntityType: model.EntityCategory,
+		EntityID:   int(category.ID),
+		After:      categoryActivitySnapshot(category),
+	})
 
 	location := fmt.Sprintf("/api/v1/categories/%d", category.ID)
 	return helper.Created(c, "kategori berhasil dibuat", category, location)
@@ -83,12 +94,22 @@ func (s *CategoryService) ReplaceCategory(c *fiber.Ctx) error {
 	if err != nil {
 		return mapCategoryRepoError(err)
 	}
+	before := categoryActivitySnapshot(category)
+
 	category.Name = req.Name
 	category.Slug = req.Slug
 
 	if err := s.categoryRepository.Update(c.UserContext(), category); err != nil {
 		return mapCategoryRepoError(err)
 	}
+
+	recordActivity(s.activity, c, model.ActivityEntry{
+		Action:     model.ActionCategoryUpdated,
+		EntityType: model.EntityCategory,
+		EntityID:   int(category.ID),
+		Before:     before,
+		After:      categoryActivitySnapshot(category),
+	})
 
 	return helper.Success(c, fiber.StatusOK, "kategori berhasil diperbarui", category)
 }
@@ -111,6 +132,8 @@ func (s *CategoryService) PatchCategory(c *fiber.Ctx) error {
 	if err != nil {
 		return mapCategoryRepoError(err)
 	}
+	before := categoryActivitySnapshot(category)
+
 	if req.Name != nil {
 		category.Name = *req.Name
 	}
@@ -122,6 +145,14 @@ func (s *CategoryService) PatchCategory(c *fiber.Ctx) error {
 		return mapCategoryRepoError(err)
 	}
 
+	recordActivity(s.activity, c, model.ActivityEntry{
+		Action:     model.ActionCategoryUpdated,
+		EntityType: model.EntityCategory,
+		EntityID:   int(category.ID),
+		Before:     before,
+		After:      categoryActivitySnapshot(category),
+	})
+
 	return helper.Success(c, fiber.StatusOK, "kategori berhasil diperbarui", category)
 }
 
@@ -131,11 +162,30 @@ func (s *CategoryService) DeleteCategory(c *fiber.Ctx) error {
 		return err
 	}
 
+	category, err := s.categoryRepository.GetByID(c.UserContext(), id)
+	if err != nil {
+		return mapCategoryRepoError(err)
+	}
+
 	if err := s.categoryRepository.Delete(c.UserContext(), id); err != nil {
 		return mapCategoryRepoError(err)
 	}
 
+	recordActivity(s.activity, c, model.ActivityEntry{
+		Action:     model.ActionCategoryDeleted,
+		EntityType: model.EntityCategory,
+		EntityID:   int(id),
+		Before:     categoryActivitySnapshot(category),
+	})
+
 	return helper.NoContent(c)
+}
+
+func categoryActivitySnapshot(category *model.Category) map[string]any {
+	return map[string]any{
+		"name": category.Name,
+		"slug": category.Slug,
+	}
 }
 
 func categoryID(c *fiber.Ctx) (int64, error) {

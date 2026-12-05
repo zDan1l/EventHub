@@ -90,7 +90,7 @@ func runAPI(cfg *config.Config, db *pgxpool.Pool) {
 	reviewRepository := repository.NewReviewRepository(mongoClient.Database(cfg.MongoDatabase))
 	activityLogRepository := repository.NewActivityLogRepository(mongoClient.Database(cfg.MongoDatabase))
 	activityLogService := service.NewActivityLogService(activityLogRepository)
-	// Stub recorder: nanti diteruskan ke service yang mencatat aksi masing-masing.
+	// Recorder dipakai service untuk mencatat aksi penting secara asinkron.
 	activityRecorder := service.NewActivityRecorder(activityLogRepository)
 	asynqClient := config.NewAsynqClient(cfg)
 	defer asynqClient.Close()
@@ -112,26 +112,27 @@ func runAPI(cfg *config.Config, db *pgxpool.Pool) {
 		JWT:             jwtManager,
 		TokenRepository: tokenRepository,
 		LoginRateLimit:  loginRateLimit,
-		AuthService:     service.NewAuthService(userRepository, tokenRepository, jwtManager),
-		EventService:    service.NewEventService(eventRepository, eventCacheRepository),
-		CategoryService: service.NewCategoryService(categoryRepository),
+		AuthService:     service.NewAuthService(userRepository, tokenRepository, jwtManager, activityRecorder),
+		EventService:    service.NewEventService(eventRepository, activityRecorder, eventCacheRepository),
+		CategoryService: service.NewCategoryService(categoryRepository, activityRecorder),
 		RegistrationService: service.NewRegistrationService(
 			registrationRepository,
 			eventRepository,
 			repository.NewTxManager(db),
 			redisClient,
 			service.NewNotificationPublisher(asynqClient),
+			activityRecorder,
 		),
 		AttendanceService: service.NewAttendanceService(
 			attendanceRepository,
 			registrationRepository,
 			eventRepository,
 			service.NewNotificationPublisher(asynqClient),
+			activityRecorder,
 		),
 		NotificationService: service.NewNotificationService(notificationRepository),
 		ReviewService:       service.NewReviewService(reviewRepository, eventRepository, attendanceRepository, userRepository),
 		ActivityLogService:  activityLogService,
-		ActivityRecorder:    activityRecorder,
 	}
 
 	app := config.NewApp(cfg, deps)

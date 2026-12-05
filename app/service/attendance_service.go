@@ -19,6 +19,7 @@ type AttendanceService struct {
 	registrations repository.RegistrationRepository
 	events        repository.EventRepository
 	notifier      NotificationPublisher
+	activity      ActivityRecorder
 }
 
 func NewAttendanceService(
@@ -26,12 +27,14 @@ func NewAttendanceService(
 	registrations repository.RegistrationRepository,
 	events repository.EventRepository,
 	notifier NotificationPublisher,
+	activity ActivityRecorder,
 ) *AttendanceService {
 	return &AttendanceService{
 		attendances:   attendances,
 		registrations: registrations,
 		events:        events,
 		notifier:      notifier,
+		activity:      activity,
 	}
 }
 
@@ -100,6 +103,19 @@ func (s *AttendanceService) CheckIn(c *fiber.Ctx) error {
 		}
 		return helper.Internal(err)
 	}
+
+	recordActivity(s.activity, c, model.ActivityEntry{
+		Action:     model.ActionAttendanceCheckedIn,
+		EntityType: model.EntityAttendance,
+		EntityID:   attendance.ID,
+		After: map[string]any{
+			"event_id":        eventID,
+			"registration_id": attendance.RegistrationID,
+			"user_id":         reg.UserID,
+			"checked_in_by":   attendance.CheckedInBy,
+			"checked_in_at":   attendance.CheckedInAt,
+		},
+	})
 
 	s.publishNotification(ctx, model.NotificationJob{
 		UserID: reg.UserID,

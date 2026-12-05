@@ -17,13 +17,19 @@ import (
 )
 
 type AuthService struct {
-	users  repository.UserRepository
-	tokens repository.TokenRepository
-	jwt    *helper.JWTManager
+	users    repository.UserRepository
+	tokens   repository.TokenRepository
+	jwt      *helper.JWTManager
+	activity ActivityRecorder
 }
 
-func NewAuthService(users repository.UserRepository, tokens repository.TokenRepository, jwt *helper.JWTManager) *AuthService {
-	return &AuthService{users: users, tokens: tokens, jwt: jwt}
+func NewAuthService(
+	users repository.UserRepository,
+	tokens repository.TokenRepository,
+	jwt *helper.JWTManager,
+	activity ActivityRecorder,
+) *AuthService {
+	return &AuthService{users: users, tokens: tokens, jwt: jwt, activity: activity}
 }
 
 func (s *AuthService) Register(c *fiber.Ctx) error {
@@ -83,6 +89,17 @@ func (s *AuthService) Login(c *fiber.Ctx) error {
 	if err != nil {
 		return helper.Internal(err)
 	}
+
+	recordActivity(s.activity, c, model.ActivityEntry{
+		ActorID:    user.ID,
+		ActorRole:  user.Role,
+		Action:     model.ActionAuthLogin,
+		EntityType: model.EntityUser,
+		EntityID:   user.ID,
+		After: map[string]any{
+			"email": user.Email,
+		},
+	})
 
 	return helper.Success(c, fiber.StatusOK, "login berhasil", resp)
 }

@@ -28,6 +28,7 @@ type RegistrationService struct {
 	tx            *repository.TxManager
 	redis         *redis.Client
 	notifier      NotificationPublisher
+	activity      ActivityRecorder
 }
 
 func NewRegistrationService(
@@ -36,6 +37,7 @@ func NewRegistrationService(
 	tx *repository.TxManager,
 	redis *redis.Client,
 	notifier NotificationPublisher,
+	activity ActivityRecorder,
 ) *RegistrationService {
 	return &RegistrationService{
 		registrations: registrations,
@@ -43,6 +45,7 @@ func NewRegistrationService(
 		tx:            tx,
 		redis:         redis,
 		notifier:      notifier,
+		activity:      activity,
 	}
 }
 
@@ -86,6 +89,13 @@ func (s *RegistrationService) Register(c *fiber.Ctx) error {
 	if err := s.registrations.Create(ctx, reg); err != nil {
 		return mapRegistrationRepoError(err)
 	}
+
+	recordActivity(s.activity, c, model.ActivityEntry{
+		Action:     model.ActionRegistrationCreated,
+		EntityType: model.EntityRegistration,
+		EntityID:   reg.ID,
+		After:      registrationActivitySnapshot(reg),
+	})
 
 	location := fmt.Sprintf("/api/v1/registrations/%d", reg.ID)
 	return helper.Created(c, "pendaftaran berhasil dibuat", reg.ToResponse(), location)
@@ -158,6 +168,14 @@ func (s *RegistrationService) Approve(c *fiber.Ctx) error {
 		return mapRegistrationRepoError(err)
 	}
 
+	recordActivity(s.activity, c, model.ActivityEntry{
+		Action:     model.ActionRegistrationApproved,
+		EntityType: model.EntityRegistration,
+		EntityID:   updated.ID,
+		Before:     registrationActivitySnapshot(reg),
+		After:      registrationActivitySnapshot(updated),
+	})
+
 	s.publishNotification(ctx, model.NotificationJob{
 		UserID: updated.UserID,
 		Type:   model.NotifRegistrationApproved,
@@ -177,6 +195,7 @@ func (s *RegistrationService) Reject(c *fiber.Ctx) error {
 	ctx := c.UserContext()
 
 	var updated *model.Registration
+	var beforeStatus string
 	err = s.tx.WithTx(ctx, func(tx repository.DBTX) error {
 		txRepo := s.registrations.WithTx(tx)
 
@@ -187,6 +206,7 @@ func (s *RegistrationService) Reject(c *fiber.Ctx) error {
 		if !canTransitionByPanitia(current.Status, model.StatusRejected) {
 			return errInvalidStatusTransition
 		}
+		beforeStatus = current.Status
 
 		updated, err = txRepo.UpdateStatus(ctx, regID, model.StatusRejected)
 		return err
@@ -194,6 +214,14 @@ func (s *RegistrationService) Reject(c *fiber.Ctx) error {
 	if err != nil {
 		return mapRegistrationRepoError(err)
 	}
+
+	recordActivity(s.activity, c, model.ActivityEntry{
+		Action:     model.ActionRegistrationRejected,
+		EntityType: model.EntityRegistration,
+		EntityID:   updated.ID,
+		Before:     map[string]any{"status": beforeStatus},
+		After:      registrationActivitySnapshot(updated),
+	})
 
 	eventTitle := "event"
 	if event, err := s.events.GetByID(ctx, updated.EventID); err == nil {
@@ -249,6 +277,14 @@ func (s *RegistrationService) Cancel(c *fiber.Ctx) error {
 		return mapRegistrationRepoError(err)
 	}
 
+	recordActivity(s.activity, c, model.ActivityEntry{
+		Action:     model.ActionRegistrationCancelled,
+		EntityType: model.EntityRegistration,
+		EntityID:   updated.ID,
+		Before:     registrationActivitySnapshot(reg),
+		After:      registrationActivitySnapshot(updated),
+	})
+
 	return helper.Success(c, fiber.StatusOK, "pendaftaran berhasil dibatalkan", updated.ToResponse())
 }
 
@@ -295,6 +331,15 @@ func (s *RegistrationService) publishNotification(ctx context.Context, job model
 	}
 	if err := s.notifier.Publish(ctx, job); err != nil {
 		log.Printf("registration: gagal mengirim notifikasi (%s) ke user %d: %v", job.Type, job.UserID, err)
+	}
+}
+
+func registrationActivitySnapshot(reg *model.Registration) map[string]any {
+	return map[string]any{
+		"user_id":     reg.UserID,
+		"event_id":    reg.EventID,
+		"ticket_code": reg.TicketCode,
+		"status":      reg.Status,
 	}
 }
 
