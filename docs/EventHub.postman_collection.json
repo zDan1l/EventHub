@@ -1,0 +1,2633 @@
+{
+  "info": {
+    "name": "EventHub API",
+    "description": "# EventHub API - Postman Collection\n\nCollection ini menguji alur utama EventHub dari autentikasi sampai activity log.\n\n## Prasyarat\n1. Jalankan PostgreSQL, Redis, MongoDB, dan aplikasi (`go run . -role=all`).\n2. Pastikan seluruh migrasi sudah diterapkan, termasuk `migrations/006_create_notifications.sql`.\n3. Import environment `EventHub Local`.\n4. Jalankan folder **01 - Register Accounts**.\n5. Ubah role akun uji dengan salah satu cara:\n   - Jalankan `docs/postman_setup.sql`, atau\n   - Jalankan SQL berikut:\n\n```sql\nUPDATE users SET role = 'admin' WHERE email = 'admin@eventhub.test';\nUPDATE users SET role = 'panitia' WHERE email = 'panitia@eventhub.test';\n```\n\n6. Jalankan folder **02 - Login & Session** dan folder berikutnya secara berurutan, atau jalankan seluruh collection dengan Collection Runner.\n\n## Catatan\n- Folder 01 aman dijalankan berulang: status 201 (akun baru) atau 409 (email sudah terdaftar) sama-sama diterima.\n- Login admin/panitia akan gagal pada test role jika langkah SQL belum dijalankan.\n- Collection membuat kategori, dua event, pendaftaran, check-in, ulasan, dan data notifikasi. Folder **11 - Cleanup** menghapus event dan kategori uji.\n- Ulasan disimpan di MongoDB dan tidak memiliki endpoint hapus.\n",
+    "_postman_id": "f661b7c1-4d7f-4b5f-9aaf-5d87d51e368e",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "00 - Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "description": "Cek server, PostgreSQL, dan MongoDB."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Health check sukses\", function () {",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.message).to.include(\"PostgreSQL\");",
+                  "  pm.expect(body.message).to.include(\"MongoDB\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Cek koneksi server dan database."
+    },
+    {
+      "name": "01 - Register Accounts",
+      "item": [
+        {
+          "name": "Register Peserta",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Registrasi publik selalu menghasilkan role peserta.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{pesertaName}}\",\n  \"email\": \"{{pesertaEmail}}\",\n  \"password\": \"{{pesertaPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201 (baru) atau 409 (email sudah terdaftar)\", function () {",
+                  "  pm.expect([201, 409]).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set(\"pesertaId\", String(body.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Panitia",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Setelah request ini, ubah role menjadi panitia melalui docs/postman_setup.sql.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{panitiaName}}\",\n  \"email\": \"{{panitiaEmail}}\",\n  \"password\": \"{{panitiaPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201 (baru) atau 409 (email sudah terdaftar)\", function () {",
+                  "  pm.expect([201, 409]).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set(\"panitiaId\", String(body.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Admin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Setelah request ini, ubah role menjadi admin melalui docs/postman_setup.sql.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{adminName}}\",\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201 (baru) atau 409 (email sudah terdaftar)\", function () {",
+                  "  pm.expect([201, 409]).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set(\"adminId\", String(body.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Buat akun uji. Setelah folder ini, jalankan docs/postman_setup.sql untuk mengubah role admin/panitia."
+    },
+    {
+      "name": "02 - Login & Session",
+      "item": [
+        {
+          "name": "Login Peserta",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{pesertaEmail}}\",\n  \"password\": \"{{pesertaPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Login sukses\", function () {",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data.access_token).to.be.a(\"string\");",
+                  "  pm.expect(body.data.access_token.length).to.be.greaterThan(0);",
+                  "  pm.expect(body.data.refresh_token).to.be.a(\"string\");",
+                  "  pm.expect(body.data.refresh_token.length).to.be.greaterThan(0);",
+                  "});",
+                  "pm.test(\"Role peserta\", function () {",
+                  "  pm.expect(body.data.user.role).to.eql(\"peserta\");",
+                  "});",
+                  "pm.collectionVariables.set(\"pesertaToken\", body.data.access_token);",
+                  "pm.collectionVariables.set(\"pesertaRefreshToken\", body.data.refresh_token);",
+                  "pm.collectionVariables.set(\"pesertaUserId\", String(body.data.user.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login Panitia",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{panitiaEmail}}\",\n  \"password\": \"{{panitiaPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Login sukses\", function () {",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data.access_token).to.be.a(\"string\");",
+                  "  pm.expect(body.data.access_token.length).to.be.greaterThan(0);",
+                  "  pm.expect(body.data.refresh_token).to.be.a(\"string\");",
+                  "  pm.expect(body.data.refresh_token.length).to.be.greaterThan(0);",
+                  "});",
+                  "pm.test(\"Role panitia\", function () {",
+                  "  pm.expect(body.data.user.role).to.eql(\"panitia\");",
+                  "});",
+                  "pm.collectionVariables.set(\"panitiaToken\", body.data.access_token);",
+                  "pm.collectionVariables.set(\"panitiaRefreshToken\", body.data.refresh_token);",
+                  "pm.collectionVariables.set(\"panitiaUserId\", String(body.data.user.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login Admin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Login sukses\", function () {",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data.access_token).to.be.a(\"string\");",
+                  "  pm.expect(body.data.access_token.length).to.be.greaterThan(0);",
+                  "  pm.expect(body.data.refresh_token).to.be.a(\"string\");",
+                  "  pm.expect(body.data.refresh_token.length).to.be.greaterThan(0);",
+                  "});",
+                  "pm.test(\"Role admin\", function () {",
+                  "  pm.expect(body.data.user.role).to.eql(\"admin\");",
+                  "});",
+                  "pm.collectionVariables.set(\"adminToken\", body.data.access_token);",
+                  "pm.collectionVariables.set(\"adminRefreshToken\", body.data.refresh_token);",
+                  "pm.collectionVariables.set(\"adminUserId\", String(body.data.user.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh Token Peserta",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "refresh"
+              ]
+            },
+            "description": "Refresh token dirotasi. Request berikutnya memakai access token baru.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{pesertaRefreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Token baru tersedia\", function () {",
+                  "  pm.expect(body.data.access_token).to.be.a(\"string\");",
+                  "  pm.expect(body.data.access_token.length).to.be.greaterThan(0);",
+                  "  pm.expect(body.data.refresh_token).to.be.a(\"string\");",
+                  "  pm.expect(body.data.refresh_token.length).to.be.greaterThan(0);",
+                  "});",
+                  "pm.collectionVariables.set(\"pesertaToken\", body.data.access_token);",
+                  "pm.collectionVariables.set(\"pesertaRefreshToken\", body.data.refresh_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Me Peserta",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "me"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{pesertaToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Profil peserta sesuai\", function () {",
+                  "  pm.expect(body.data.role).to.eql(\"peserta\");",
+                  "  pm.expect(String(body.data.id)).to.eql(pm.collectionVariables.get(\"pesertaUserId\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Login dan simpan token ke collection variables. Test role akan gagal jika SQL role belum dijalankan."
+    },
+    {
+      "name": "03 - Categories",
+      "item": [
+        {
+          "name": "Create Category",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/categories",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "categories"
+              ]
+            },
+            "description": "Nama dan slug dibuat unik agar collection aman dijalankan berulang.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{postmanCategoryName}}\",\n  \"slug\": \"{{postmanCategorySlug}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now();",
+                  "pm.collectionVariables.set(\"postmanCategoryName\", \"Postman Category \" + stamp);",
+                  "pm.collectionVariables.set(\"postmanCategorySlug\", \"postman-category-\" + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Kategori dibuat\", function () {",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data.id).to.be.a(\"number\");",
+                  "});",
+                  "pm.collectionVariables.set(\"categoryId\", String(body.data.id));",
+                  "pm.collectionVariables.set(\"categoryName\", body.data.name);",
+                  "pm.collectionVariables.set(\"categorySlug\", body.data.slug);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Category",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/categories/{{categoryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "categories",
+                "{{categoryId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Detail kategori sesuai\", function () {",
+                  "  pm.expect(String(body.data.id)).to.eql(pm.collectionVariables.get(\"categoryId\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Categories",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/categories",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "categories"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Daftar kategori tersedia\", function () {",
+                  "  pm.expect(body.data).to.be.an(\"array\");",
+                  "  pm.expect(body.data.length).to.be.greaterThan(0);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Category (PUT)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/categories/{{categoryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "categories",
+                "{{categoryId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{postmanCategoryName}} - Updated\",\n  \"slug\": \"{{postmanCategorySlug}}-updated\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Kategori berhasil diubah\", function () {",
+                  "  pm.expect(body.data.name).to.include(\"Updated\");",
+                  "});",
+                  "pm.collectionVariables.set(\"categoryName\", body.data.name);",
+                  "pm.collectionVariables.set(\"categorySlug\", body.data.slug);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Patch Category",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/categories/{{categoryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "categories",
+                "{{categoryId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{postmanCategoryName}} - Patched\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Kategori berhasil di-patch\", function () {",
+                  "  pm.expect(body.data.name).to.include(\"Patched\");",
+                  "});",
+                  "pm.collectionVariables.set(\"categoryName\", body.data.name);"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "CRUD kategori dan penyimpanan categoryId."
+    },
+    {
+      "name": "04 - Events",
+      "item": [
+        {
+          "name": "Create Main Event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"category_id\": {{categoryId}},\n  \"title\": \"{{mainEventTitle}}\",\n  \"description\": \"Event utama untuk pengujian Postman.\",\n  \"location\": \"Aula Postman\",\n  \"start_time\": \"{{mainEventStart}}\",\n  \"end_time\": \"{{mainEventEnd}}\",\n  \"quota\": 50,\n  \"is_active\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now();",
+                  "const start = new Date(Date.now() + 24 * 60 * 60 * 1000);",
+                  "const end = new Date(Date.now() + 26 * 60 * 60 * 1000);",
+                  "pm.collectionVariables.set(\"mainEventTitle\", \"Postman Main Event \" + stamp);",
+                  "pm.collectionVariables.set(\"mainEventStart\", start.toISOString());",
+                  "pm.collectionVariables.set(\"mainEventEnd\", end.toISOString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Event utama dibuat\", function () {",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data.id).to.be.a(\"number\");",
+                  "  pm.expect(body.data.title).to.include(\"Postman Main Event\");",
+                  "});",
+                  "pm.collectionVariables.set(\"eventId\", String(body.data.id));",
+                  "pm.collectionVariables.set(\"eventTitle\", body.data.title);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Secondary Event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"category_id\": {{categoryId}},\n  \"title\": \"{{secondaryEventTitle}}\",\n  \"description\": \"Event sekunder untuk menguji reject dan cancel.\",\n  \"location\": \"Aula Postman 2\",\n  \"start_time\": \"{{secondaryEventStart}}\",\n  \"end_time\": \"{{secondaryEventEnd}}\",\n  \"quota\": 25,\n  \"is_active\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now();",
+                  "const start = new Date(Date.now() + 48 * 60 * 60 * 1000);",
+                  "const end = new Date(Date.now() + 50 * 60 * 60 * 1000);",
+                  "pm.collectionVariables.set(\"secondaryEventTitle\", \"Postman Secondary Event \" + stamp);",
+                  "pm.collectionVariables.set(\"secondaryEventStart\", start.toISOString());",
+                  "pm.collectionVariables.set(\"secondaryEventEnd\", end.toISOString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Event sekunder dibuat\", function () {",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data.id).to.be.a(\"number\");",
+                  "  pm.expect(body.data.title).to.include(\"Postman Secondary Event\");",
+                  "});",
+                  "pm.collectionVariables.set(\"eventId2\", String(body.data.id));",
+                  "pm.collectionVariables.set(\"secondaryEventTitle\", body.data.title);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Main Event",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{eventId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Detail event sesuai\", function () {",
+                  "  pm.expect(String(body.data.id)).to.eql(pm.collectionVariables.get(\"eventId\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Events",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events?q=Postman&category={{categorySlug}}&page=1&limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "Postman"
+                },
+                {
+                  "key": "category",
+                  "value": "{{categorySlug}}"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "Menguji pencarian, filter kategori, dan pagination."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Daftar event terfilter\", function () {",
+                  "  pm.expect(body.data).to.be.an(\"array\");",
+                  "  pm.expect(body.data.length).to.be.at.least(2);",
+                  "  pm.expect(body.meta).to.be.an(\"object\");",
+                  "  pm.expect(body.meta.page).to.eql(1);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Main Event",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{eventId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"{{mainEventTitle}} - Updated\",\n  \"quota\": 60,\n  \"is_active\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Event utama diperbarui\", function () {",
+                  "  pm.expect(body.data.title).to.include(\"Updated\");",
+                  "  pm.expect(body.data.quota).to.eql(60);",
+                  "});",
+                  "pm.collectionVariables.set(\"eventTitle\", body.data.title);"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Membuat event utama dan sekunder, lalu menguji pencarian, filter, dan pagination."
+    },
+    {
+      "name": "05 - Registrations",
+      "item": [
+        {
+          "name": "Register Main Event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{eventId}}/registrations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{eventId}}",
+                "registrations"
+              ]
+            },
+            "description": "Menyimpan registrationId dan ticketCode untuk approve dan check-in.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{pesertaToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Pendaftaran utama pending\", function () {",
+                  "  pm.expect(body.data.status).to.eql(\"pending\");",
+                  "  pm.expect(body.data.ticket_code).to.be.a(\"string\");",
+                  "});",
+                  "pm.collectionVariables.set(\"registrationId\", String(body.data.id));",
+                  "pm.collectionVariables.set(\"ticketCode\", body.data.ticket_code);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Participants Main Event",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{eventId}}/registrations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{eventId}}",
+                "registrations"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{panitiaToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Daftar peserta tersedia\", function () {",
+                  "  pm.expect(body.data).to.be.an(\"array\");",
+                  "  pm.expect(body.data.length).to.be.greaterThan(0);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve Main Registration",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/registrations/{{registrationId}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "registrations",
+                "{{registrationId}}",
+                "approve"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{panitiaToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Pendaftaran disetujui\", function () {",
+                  "  pm.expect(body.data.status).to.eql(\"approved\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Secondary Event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{eventId2}}/registrations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{eventId2}}",
+                "registrations"
+              ]
+            },
+            "description": "Pendaftaran pertama pada event sekunder, akan ditolak.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{pesertaToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Pendaftaran sekunder pending\", function () {",
+                  "  pm.expect(body.data.status).to.eql(\"pending\");",
+                  "});",
+                  "pm.collectionVariables.set(\"registrationId2\", String(body.data.id));",
+                  "pm.collectionVariables.set(\"ticketCode2\", body.data.ticket_code);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject Secondary Registration",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/registrations/{{registrationId2}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "registrations",
+                "{{registrationId2}}",
+                "reject"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{panitiaToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Pendaftaran ditolak\", function () {",
+                  "  pm.expect(body.data.status).to.eql(\"rejected\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Secondary Event Again",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{eventId2}}/registrations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{eventId2}}",
+                "registrations"
+              ]
+            },
+            "description": "Setelah status rejected, peserta boleh mendaftar lagi.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{pesertaToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Pendaftaran ulang setelah reject dibuat\", function () {",
+                  "  pm.expect(body.data.status).to.eql(\"pending\");",
+                  "});",
+                  "pm.collectionVariables.set(\"registrationId3\", String(body.data.id));",
+                  "pm.collectionVariables.set(\"ticketCode3\", body.data.ticket_code);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel Secondary Registration",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/registrations/{{registrationId3}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "registrations",
+                "{{registrationId3}}",
+                "cancel"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{pesertaToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Pendaftaran dibatalkan\", function () {",
+                  "  pm.expect(body.data.status).to.eql(\"cancelled\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My Registrations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/registrations/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "registrations",
+                "me"
+              ]
+            },
+            "description": "Memastikan riwayat memuat status approved, rejected, dan cancelled.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{pesertaToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Riwayat pendaftaran lengkap\", function () {",
+                  "  pm.expect(body.data).to.be.an(\"array\");",
+                  "  pm.expect(body.data.length).to.be.at.least(3);",
+                  "  const statuses = body.data.map(function (item) { return item.status; });",
+                  "  pm.expect(statuses).to.include.members([\"approved\", \"rejected\", \"cancelled\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Menguji create, approve, reject, cancel, daftar peserta, dan riwayat pendaftaran."
+    },
+    {
+      "name": "06 - Attendance",
+      "item": [
+        {
+          "name": "Check-In Main Event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{eventId}}/attendances",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{eventId}}",
+                "attendances"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{panitiaToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ticket_code\": \"{{ticketCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Check-in berhasil\", function () {",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data.ticket_code).to.eql(pm.collectionVariables.get(\"ticketCode\"));",
+                  "});",
+                  "pm.collectionVariables.set(\"attendanceId\", String(body.data.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Attendances Main Event",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{eventId}}/attendances",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{eventId}}",
+                "attendances"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{panitiaToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Rekap kehadiran tersedia\", function () {",
+                  "  pm.expect(body.data).to.be.an(\"array\");",
+                  "  pm.expect(body.data.length).to.be.greaterThan(0);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Check-in peserta dan rekap kehadiran."
+    },
+    {
+      "name": "07 - Prepare Review",
+      "item": [
+        {
+          "name": "Set Main Event To Past",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{eventId}}"
+              ]
+            },
+            "description": "Ulasan hanya boleh dibuat setelah end_time event lewat.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"start_time\": \"{{pastStart}}\",\n  \"end_time\": \"{{pastEnd}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const start = new Date(Date.now() - 2 * 60 * 60 * 1000);",
+                  "const end = new Date(Date.now() - 60 * 60 * 1000);",
+                  "pm.collectionVariables.set(\"pastStart\", start.toISOString());",
+                  "pm.collectionVariables.set(\"pastEnd\", end.toISOString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Event utama sudah berakhir\", function () {",
+                  "  pm.expect(body.data.id).to.be.a(\"number\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Mengubah jadwal event utama ke masa lalu agar ulasan dapat dibuat."
+    },
+    {
+      "name": "08 - Reviews",
+      "item": [
+        {
+          "name": "Create Review",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{eventId}}/reviews",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{eventId}}",
+                "reviews"
+              ]
+            },
+            "description": "Peserta harus sudah check-in dan event sudah berakhir.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{pesertaToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rating\": 5,\n  \"comment\": \"Materi jelas dan acara berjalan lancar.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Ulasan dibuat\", function () {",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data.rating).to.eql(5);",
+                  "});",
+                  "pm.collectionVariables.set(\"reviewId\", String(body.data.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Reviews",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{eventId}}/reviews?page=1&limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{eventId}}",
+                "reviews"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Daftar ulasan dan rata-rata tersedia\", function () {",
+                  "  pm.expect(body.data).to.be.an(\"array\");",
+                  "  pm.expect(body.data.length).to.be.greaterThan(0);",
+                  "  pm.expect(body.average_rating).to.be.a(\"number\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Membuat ulasan dan membaca rata-rata rating."
+    },
+    {
+      "name": "09 - Notifications",
+      "item": [
+        {
+          "name": "List Notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications"
+              ]
+            },
+            "description": "Memilih satu notifikasi peserta dan menyimpan notificationId.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{pesertaToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Notifikasi peserta tersedia\", function () {",
+                  "  pm.expect(body.data).to.be.an(\"array\");",
+                  "  pm.expect(body.data.length).to.be.greaterThan(0);",
+                  "});",
+                  "const items = body.data;",
+                  "const chosen = items.find(function (item) { return item.is_read === false; }) || items[0];",
+                  "pm.collectionVariables.set(\"notificationId\", String(chosen.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark Notification Read",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/{{notificationId}}/read",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "{{notificationId}}",
+                "read"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{pesertaToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Notifikasi ditandai dibaca\", function () {",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Membaca notifikasi dan menandai sudah dibaca."
+    },
+    {
+      "name": "10 - Activity Logs",
+      "item": [
+        {
+          "name": "List Activity Logs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/activity-logs?page=1&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "activity-logs"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Activity log tersedia\", function () {",
+                  "  pm.expect(body.data).to.be.an(\"array\");",
+                  "  pm.expect(body.data.length).to.be.greaterThan(0);",
+                  "  pm.expect(body.meta).to.be.an(\"object\");",
+                  "});",
+                  "pm.collectionVariables.set(\"activityLogId\", String(body.data[0].id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Filter Activity Logs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/activity-logs?actor_id={{adminUserId}}&action=event.created&from={{activityFrom}}&to={{activityTo}}&page=1&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "activity-logs"
+              ],
+              "query": [
+                {
+                  "key": "actor_id",
+                  "value": "{{adminUserId}}"
+                },
+                {
+                  "key": "action",
+                  "value": "event.created"
+                },
+                {
+                  "key": "from",
+                  "value": "{{activityFrom}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{activityTo}}"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Menguji filter actor_id, action, from, to, dan pagination.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const from = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();",
+                  "const to = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();",
+                  "pm.collectionVariables.set(\"activityFrom\", from);",
+                  "pm.collectionVariables.set(\"activityTo\", to);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Filter activity log sesuai\", function () {",
+                  "  pm.expect(body.data).to.be.an(\"array\");",
+                  "  pm.expect(body.data.length).to.be.greaterThan(0);",
+                  "  const allEventCreated = body.data.every(function (item) { return item.action === \"event.created\"; });",
+                  "  pm.expect(allEventCreated).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Membaca activity log dan menguji filter."
+    },
+    {
+      "name": "11 - Cleanup",
+      "item": [
+        {
+          "name": "Delete Main Event",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{eventId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 204\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "});",
+                  "pm.test(\"Resource dihapus tanpa body\", function () {",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete Secondary Event",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{eventId2}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{eventId2}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 204\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "});",
+                  "pm.test(\"Resource dihapus tanpa body\", function () {",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete Category",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/categories/{{categoryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "categories",
+                "{{categoryId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 204\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "});",
+                  "pm.test(\"Resource dihapus tanpa body\", function () {",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout Peserta",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "logout"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{pesertaToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{pesertaRefreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Response envelope sukses\", function () {",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "});",
+                  "pm.collectionVariables.set(\"pesertaToken\", \"\");",
+                  "pm.collectionVariables.set(\"pesertaRefreshToken\", \"\");"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Menghapus event dan kategori uji, lalu logout peserta."
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "pesertaName",
+      "value": "Peserta Postman",
+      "type": "string"
+    },
+    {
+      "key": "pesertaEmail",
+      "value": "peserta@eventhub.test",
+      "type": "string"
+    },
+    {
+      "key": "pesertaPassword",
+      "value": "PesertaEvent123",
+      "type": "string"
+    },
+    {
+      "key": "panitiaName",
+      "value": "Panitia Postman",
+      "type": "string"
+    },
+    {
+      "key": "panitiaEmail",
+      "value": "panitia@eventhub.test",
+      "type": "string"
+    },
+    {
+      "key": "panitiaPassword",
+      "value": "PanitiaEvent123",
+      "type": "string"
+    },
+    {
+      "key": "adminName",
+      "value": "Admin Postman",
+      "type": "string"
+    },
+    {
+      "key": "adminEmail",
+      "value": "admin@eventhub.test",
+      "type": "string"
+    },
+    {
+      "key": "adminPassword",
+      "value": "AdminEvent123",
+      "type": "string"
+    },
+    {
+      "key": "pesertaToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "panitiaToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "pesertaRefreshToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "panitiaRefreshToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminRefreshToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "pesertaUserId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "panitiaUserId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminUserId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "pesertaId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "panitiaId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "categoryId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "categoryName",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "categorySlug",
+      "value": "seminar",
+      "type": "string"
+    },
+    {
+      "key": "postmanCategoryName",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "postmanCategorySlug",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "eventId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "eventId2",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "eventTitle",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "mainEventTitle",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "mainEventStart",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "mainEventEnd",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "secondaryEventTitle",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "secondaryEventStart",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "secondaryEventEnd",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "registrationId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "registrationId2",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "registrationId3",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "ticketCode",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "ticketCode2",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "ticketCode3",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "attendanceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "reviewId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "notificationId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "activityLogId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "activityFrom",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "activityTo",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "pastStart",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "pastEnd",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

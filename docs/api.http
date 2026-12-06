@@ -1,0 +1,279 @@
+# EventHub API - contoh permintaan
+#
+# Cara pakai:
+# 1. Jalankan aplikasi: go run . -role=all
+# 2. Daftarkan akun (bagian 1), lalu ubah role admin/panitia lewat SQL
+#    sesuai README bagian "Membuat Akun Admin & Panitia".
+# 3. Login, salin access_token dari response ke variabel token di bawah.
+# 4. Sesuaikan ID hasil create (categoryId, eventId, registrationId, notificationId).
+#
+# File ini kompatibel dengan VS Code REST Client dan JetBrains HTTP Client.
+# Semua request POST/PUT/PATCH wajib memakai Content-Type: application/json.
+
+@baseUrl = http://localhost:8080
+@apiUrl = {{baseUrl}}/api/v1
+
+@pesertaToken = GANTI_ACCESS_TOKEN_PESERTA
+@panitiaToken = GANTI_ACCESS_TOKEN_PANITIA
+@adminToken = GANTI_ACCESS_TOKEN_ADMIN
+@pesertaRefreshToken = GANTI_REFRESH_TOKEN_PESERTA
+
+@categoryId = 1
+@eventId = 1
+@registrationId = 1
+@notificationId = 1
+@actorId = 1
+@ticketCode = GANTI_KODE_TIKET
+
+### 0. Health check
+GET {{baseUrl}}/health
+
+### 1.1 Registrasi peserta
+POST {{apiUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "name": "Peserta Contoh",
+  "email": "peserta@eventhub.test",
+  "password": "PesertaEvent123"
+}
+
+### 1.2 Registrasi calon panitia
+# Registrasi publik selalu menghasilkan role peserta.
+# Setelah request ini, ubah role lewat SQL menjadi 'panitia'.
+POST {{apiUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "name": "Panitia Contoh",
+  "email": "panitia@eventhub.test",
+  "password": "PanitiaEvent123"
+}
+
+### 1.3 Registrasi calon admin
+# Setelah request ini, ubah role lewat SQL menjadi 'admin'.
+POST {{apiUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "name": "Admin Contoh",
+  "email": "admin@eventhub.test",
+  "password": "AdminEvent123"
+}
+
+### 1.4 Login peserta
+POST {{apiUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "peserta@eventhub.test",
+  "password": "PesertaEvent123"
+}
+
+### 1.5 Login panitia
+POST {{apiUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "panitia@eventhub.test",
+  "password": "PanitiaEvent123"
+}
+
+### 1.6 Login admin
+POST {{apiUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@eventhub.test",
+  "password": "AdminEvent123"
+}
+
+### 1.7 Perpanjang sesi
+# Refresh token dirotasi: simpan access_token dan refresh_token baru dari response.
+POST {{apiUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refresh_token": "{{pesertaRefreshToken}}"
+}
+
+### 1.8 Profil sendiri
+GET {{apiUrl}}/auth/me
+Authorization: Bearer {{pesertaToken}}
+
+### 1.9 Logout
+# Sertakan refresh token agar sesi benar-benar berakhir.
+POST {{apiUrl}}/auth/logout
+Authorization: Bearer {{pesertaToken}}
+Content-Type: application/json
+
+{
+  "refresh_token": "{{pesertaRefreshToken}}"
+}
+
+### 2.1 Daftar kategori (publik)
+GET {{apiUrl}}/categories
+
+### 2.2 Detail kategori (publik)
+GET {{apiUrl}}/categories/{{categoryId}}
+
+### 2.3 Buat kategori (admin)
+POST {{apiUrl}}/categories
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Seminar Teknologi",
+  "slug": "seminar-teknologi"
+}
+
+### 2.4 Ganti kategori - PUT (admin)
+PUT {{apiUrl}}/categories/{{categoryId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Seminar Teknologi",
+  "slug": "seminar-teknologi"
+}
+
+### 2.5 Ubah sebagian kategori - PATCH (admin)
+PATCH {{apiUrl}}/categories/{{categoryId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Seminar IT"
+}
+
+### 2.6 Hapus kategori (admin)
+DELETE {{apiUrl}}/categories/{{categoryId}}
+Authorization: Bearer {{adminToken}}
+
+### 3.1 Daftar event + pencarian, filter, pagination (publik)
+GET {{apiUrl}}/events?q=seminar&category=seminar&from=2026-01-01&to=2026-12-31&page=1&limit=10
+
+### 3.2 Detail event (publik)
+GET {{apiUrl}}/events/{{eventId}}
+
+### 3.3 Buat event (admin)
+# start_time dan end_time memakai format RFC3339.
+POST {{apiUrl}}/events
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "category_id": {{categoryId}},
+  "title": "Seminar Cloud Native",
+  "description": "Seminar tentang arsitektur dan operasional aplikasi cloud native.",
+  "location": "Aula Fakultas Teknologi Informasi",
+  "start_time": "2026-12-20T09:00:00+07:00",
+  "end_time": "2026-12-20T12:00:00+07:00",
+  "quota": 100,
+  "is_active": true
+}
+
+### 3.4 Ubah event - PUT (admin)
+# Kirim hanya field yang ingin diubah.
+PUT {{apiUrl}}/events/{{eventId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "title": "Seminar Cloud Native 2026",
+  "quota": 120,
+  "is_active": true
+}
+
+### 3.5 Hapus event (admin)
+DELETE {{apiUrl}}/events/{{eventId}}
+Authorization: Bearer {{adminToken}}
+
+### 4.1 Ajukan pendaftaran event (peserta)
+# Kode tiket ada di response data.ticket_code; salin ke variabel ticketCode.
+POST {{apiUrl}}/events/{{eventId}}/registrations
+Authorization: Bearer {{pesertaToken}}
+Content-Type: application/json
+
+{}
+
+### 4.2 Lihat peserta event (panitia)
+GET {{apiUrl}}/events/{{eventId}}/registrations
+Authorization: Bearer {{panitiaToken}}
+
+### 4.3 Riwayat pendaftaran sendiri (peserta)
+GET {{apiUrl}}/registrations/me
+Authorization: Bearer {{pesertaToken}}
+
+### 4.4 Setujui pendaftaran (panitia)
+PATCH {{apiUrl}}/registrations/{{registrationId}}/approve
+Authorization: Bearer {{panitiaToken}}
+Content-Type: application/json
+
+{}
+
+### 4.5 Tolak pendaftaran (panitia)
+PATCH {{apiUrl}}/registrations/{{registrationId}}/reject
+Authorization: Bearer {{panitiaToken}}
+Content-Type: application/json
+
+{}
+
+### 4.6 Batalkan pendaftaran (peserta)
+PATCH {{apiUrl}}/registrations/{{registrationId}}/cancel
+Authorization: Bearer {{pesertaToken}}
+Content-Type: application/json
+
+{}
+
+### 5.1 Check-in peserta (panitia)
+# Pendaftaran harus berstatus approved dan belum pernah check-in.
+POST {{apiUrl}}/events/{{eventId}}/attendances
+Authorization: Bearer {{panitiaToken}}
+Content-Type: application/json
+
+{
+  "ticket_code": "{{ticketCode}}"
+}
+
+### 5.2 Rekap kehadiran event (panitia)
+GET {{apiUrl}}/events/{{eventId}}/attendances
+Authorization: Bearer {{panitiaToken}}
+
+### 6.1 Daftar notifikasi sendiri
+GET {{apiUrl}}/notifications
+Authorization: Bearer {{pesertaToken}}
+
+### 6.2 Tandai notifikasi sudah dibaca
+PATCH {{apiUrl}}/notifications/{{notificationId}}/read
+Authorization: Bearer {{pesertaToken}}
+Content-Type: application/json
+
+{}
+
+### 7.1 Beri ulasan (peserta)
+# Syarat: event sudah selesai dan peserta sudah tercatat hadir (check-in).
+POST {{apiUrl}}/events/{{eventId}}/reviews
+Authorization: Bearer {{pesertaToken}}
+Content-Type: application/json
+
+{
+  "rating": 5,
+  "comment": "Materi jelas dan acara berjalan lancar."
+}
+
+### 7.2 Daftar ulasan + rata-rata rating (publik)
+GET {{apiUrl}}/events/{{eventId}}/reviews?page=1&limit=10
+
+### 8.1 Activity log tanpa filter (admin)
+GET {{apiUrl}}/activity-logs?page=1&limit=10
+Authorization: Bearer {{adminToken}}
+
+### 8.2 Activity log dengan filter (admin)
+# action: auth.login, event.created, event.updated, event.deleted,
+#         registration.created, registration.approved, registration.rejected,
+#         registration.cancelled, attendance.checked_in, category.created,
+#         category.updated, category.deleted.
+# from/to menerima RFC3339 atau YYYY-MM-DD.
+GET {{apiUrl}}/activity-logs?actor_id={{actorId}}&action=event.created&from=2026-01-01&to=2026-12-31&page=1&limit=10
+Authorization: Bearer {{adminToken}}
