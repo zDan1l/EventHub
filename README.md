@@ -20,18 +20,18 @@ Sistem menjamin satu peserta hanya punya satu pendaftaran aktif per event, dan j
 
 ## Fitur
 
-Status: ✅ selesai · ⏳ direncanakan
+Status: ✅ selesai
 
 ### A. Autentikasi & Sesi
 
 | No | Fitur | Role | Status |
 | --- | --- | --- | --- |
-| 1 | Registrasi akun | Semua | ⏳ |
-| 2 | Login (JWT *access token* + *refresh token*) | Semua | ⏳ |
-| 3 | Perpanjang sesi lewat *refresh token* | Semua | ⏳ |
-| 4 | Logout (token lama di-*blacklist*) | Semua | ⏳ |
-| 5 | Lihat profil sendiri | Semua | ⏳ |
-| 6 | Pembatasan percobaan login (*rate limit*) | Sistem | ⏳ |
+| 1 | Registrasi akun | Semua | ✅ |
+| 2 | Login (JWT *access token* + *refresh token*) | Semua | ✅ |
+| 3 | Perpanjang sesi lewat *refresh token* | Semua | ✅ |
+| 4 | Logout (token lama di-*blacklist*) | Semua | ✅ |
+| 5 | Lihat profil sendiri | Semua | ✅ |
+| 6 | Pembatasan percobaan login (*rate limit*) | Sistem | ✅ |
 
 ### B. Katalog Event
 
@@ -39,45 +39,45 @@ Status: ✅ selesai · ⏳ direncanakan
 | --- | --- | --- | --- |
 | 7 | Kelola data event (tambah, lihat, ubah, hapus) | Admin | ✅ |
 | 8 | Lihat daftar & detail event | Semua | ✅ |
-| 9 | Pencarian, filter & pagination event | Semua | ⏳ |
-| 10 | Kelola kategori event | Admin | ⏳ |
+| 9 | Pencarian, filter & pagination event | Semua | ✅ |
+| 10 | Kelola kategori event | Admin | ✅ |
 
 ### C. Pendaftaran
 
 | No | Fitur | Role | Status |
 | --- | --- | --- | --- |
-| 11 | Ajukan pendaftaran ke event (dapat kode tiket) | Peserta | ⏳ |
-| 12 | Setujui / tolak pendaftaran | Panitia | ⏳ |
-| 13 | Batalkan pendaftaran | Peserta | ⏳ |
-| 14 | Riwayat pendaftaran sendiri | Peserta | ⏳ |
-| 15 | Lihat daftar peserta per event | Panitia | ⏳ |
+| 11 | Ajukan pendaftaran ke event (dapat kode tiket) | Peserta | ✅ |
+| 12 | Setujui / tolak pendaftaran | Panitia | ✅ |
+| 13 | Batalkan pendaftaran | Peserta | ✅ |
+| 14 | Riwayat pendaftaran sendiri | Peserta | ✅ |
+| 15 | Lihat daftar peserta per event | Panitia | ✅ |
 
 ### D. Kehadiran Peserta
 
 | No | Fitur | Role | Status |
 | --- | --- | --- | --- |
-| 16 | Check-in peserta memakai kode tiket | Panitia | ⏳ |
-| 17 | Rekap kehadiran per event | Panitia | ⏳ |
+| 16 | Check-in peserta memakai kode tiket | Panitia | ✅ |
+| 17 | Rekap kehadiran per event | Panitia | ✅ |
 
 ### E. Notifikasi
 
 | No | Fitur | Role | Status |
 | --- | --- | --- | --- |
-| 18 | Notifikasi otomatis (asinkron) saat status pendaftaran berubah | Peserta | ⏳ |
-| 19 | Lihat & tandai sudah dibaca | Semua | ⏳ |
+| 18 | Notifikasi otomatis (asinkron) saat status pendaftaran berubah | Peserta | ✅ |
+| 19 | Lihat & tandai sudah dibaca | Semua | ✅ |
 
 ### F. Ulasan Event
 
 | No | Fitur | Role | Status |
 | --- | --- | --- | --- |
-| 20 | Beri ulasan & rating event (khusus peserta yang hadir) | Peserta | ⏳ |
-| 21 | Lihat ulasan & rata-rata rating event | Semua | ⏳ |
+| 20 | Beri ulasan & rating event (khusus peserta yang hadir) | Peserta | ✅ |
+| 21 | Lihat ulasan & rata-rata rating event | Semua | ✅ |
 
 ### G. Audit
 
 | No | Fitur | Role | Status |
 | --- | --- | --- | --- |
-| 22 | Lihat activity log seluruh aksi penting | Admin | ⏳ |
+| 22 | Lihat activity log seluruh aksi penting | Admin | ✅ |
 
 ### Di luar scope (pengembangan lanjutan)
 
@@ -136,11 +136,15 @@ Tiga penyimpanan dipakai sesuai karakter datanya, bukan sekadar ditempelkan:
 
 ### ERD
 
-> _TODO: lampirkan gambar ERD (dbdiagram.io / draw.io) di `docs/erd.png`._
+![ERD EventHub](docs/erd.png)
+
+*[Buka gambar ukuran penuh](docs/erd.png)*
+
+Diagram mencakup enam tabel PostgreSQL dan dua koleksi MongoDB. Koleksi MongoDB digambarkan sebagai kotak terpisah karena tidak memakai *foreign key*; nilai `event_id`, `user_id`, dan `actor_id` pada koleksi tersebut adalah referensi logis ke data PostgreSQL.
 
 ## Daftar Endpoint API
 
-Semua endpoint diawali `/api/v1`. Tanda 🔒 berarti wajib *access token*.
+Semua endpoint fitur diawali `/api/v1`; endpoint kesehatan berada di `/health`. Tanda 🔒 berarti wajib *access token*.
 
 | Method | Endpoint | Akses |
 | --- | --- | --- |
@@ -150,8 +154,8 @@ Semua endpoint diawali `/api/v1`. Tanda 🔒 berarti wajib *access token*.
 | `POST` | `/auth/refresh` | Publik |
 | `POST` | `/auth/logout` | 🔒 Semua |
 | `GET` | `/auth/me` | 🔒 Semua |
-| `GET` | `/categories` | Publik |
-| `POST` `PUT` `DELETE` | `/categories` · `/categories/:id` | 🔒 Admin |
+| `GET` | `/categories` · `/categories/:id` | Publik |
+| `POST` `PUT` `PATCH` `DELETE` | `/categories` · `/categories/:id` | 🔒 Admin |
 | `GET` | `/events` (`?q=&category=&from=&to=&page=&limit=`) | Publik |
 | `GET` | `/events/:id` | Publik |
 | `POST` `PUT` `DELETE` | `/events` · `/events/:id` | 🔒 Admin |
@@ -165,8 +169,26 @@ Semua endpoint diawali `/api/v1`. Tanda 🔒 berarti wajib *access token*.
 | `GET` | `/notifications` | 🔒 Semua |
 | `PATCH` | `/notifications/:id/read` | 🔒 Semua |
 | `POST` | `/events/:id/reviews` | 🔒 Peserta |
-| `GET` | `/events/:id/reviews` | Publik |
-| `GET` | `/activity-logs` | 🔒 Admin |
+| `GET` | `/events/:id/reviews` (`?page=&limit=`) | Publik |
+| `GET` | `/activity-logs` (`?actor_id=&action=&from=&to=&page=&limit=`) | 🔒 Admin |
+
+## Dokumentasi API
+
+Dua format request tersedia:
+
+- **Postman Collection** — [`docs/EventHub.postman_collection.json`](docs/EventHub.postman_collection.json) dan environment [`docs/EventHub.postman_environment.json`](docs/EventHub.postman_environment.json). Token, `categoryId`, `eventId`, `registrationId`, dan `notificationId` diisi otomatis dari response lewat test script, sehingga collection bisa dijalankan dengan **Collection Runner**.
+- **HTTP Client** — [`docs/api.http`](docs/api.http) untuk **VS Code REST Client** atau **JetBrains HTTP Client**.
+
+### Menjalankan Postman Collection
+
+1. Import collection dan environment di atas.
+2. Jalankan folder **01 - Register Accounts** untuk membuat akun uji.
+3. Jalankan [`docs/postman_setup.sql`](docs/postman_setup.sql) untuk mengubah role `admin`/`panitia`.
+4. Jalankan folder **02 - Login & Session** sampai **11 - Cleanup**, atau jalankan seluruh collection dengan Collection Runner.
+
+Collection mencakup 40 request: autentikasi, CRUD kategori/event, pendaftaran (approve/reject/cancel), check-in, ulasan, notifikasi, activity log dengan filter, dan cleanup. Folder cleanup menghapus event serta kategori uji; ulasan tersimpan di MongoDB dan tidak punya endpoint hapus.
+
+Untuk `docs/api.http`, alur manualnya: jalankan aplikasi, daftarkan akun, atur role lewat SQL (lihat bagian **Membuat Akun Admin & Panitia**), login, lalu salin `access_token` ke variabel di bagian atas file. Sesuaikan `categoryId`, `eventId`, `registrationId`, dan `notificationId` dengan data hasil request sebelumnya.
 
 ## Struktur Proyek (Clean Architecture)
 
@@ -185,7 +207,8 @@ eventhub/
 │   │   ├── registration.go
 │   │   ├── attendance.go
 │   │   ├── notification.go
-│   │   └── review.go
+│   │   ├── review.go
+│   │   └── activity_log.go
 │   ├── repository/                    # Akses data
 │   │   ├── common.go                  #   error sentinel bersama
 │   │   ├── tx.go                      #   transaction manager
@@ -209,7 +232,8 @@ eventhub/
 │       ├── notification_service.go
 │       ├── notification_worker.go     #   consumer antrean notifikasi
 │       ├── review_service.go
-│       └── activity_log_service.go
+│       ├── activity_log_service.go
+│       └── activity_recorder.go       #   pencatat activity log asinkron
 ├── route/                             # Endpoint + injeksi dependency
 │   ├── route.go                       #   Setup + Dependencies
 │   ├── auth_routes.go
@@ -217,7 +241,9 @@ eventhub/
 │   ├── registration_routes.go
 │   ├── attendance_routes.go
 │   ├── notification_routes.go
-│   └── review_routes.go
+│   ├── category_routes.go
+│   ├── review_routes.go
+│   └── activity_log_routes.go
 ├── middleware/                        # HTTP middleware
 │   ├── middleware.go                  #   recover, CORS, helmet, request logger
 │   ├── auth.go                        #   RequireAuth (JWT)
@@ -226,7 +252,8 @@ eventhub/
 ├── helper/                            # Lintas-layer
 │   ├── response.go                    #   WebResponse / envelope
 │   ├── errors.go                      #   AppError
-│   ├── jwt.go                         #   JWTManager + CurrentUser
+│   ├── auth.go                        #   CurrentUser
+│   ├── jwt.go                         #   JWTManager
 │   ├── validator.go
 │   ├── pagination.go
 │   └── ticket.go                      #   generator kode tiket
@@ -238,9 +265,14 @@ eventhub/
 │   ├── redis.go
 │   └── mongo.go
 ├── migrations/                        # skema SQL 001..00n
-├── docs/                              # ERD & dokumentasi
+├── docs/                              # ERD & dokumentasi request API
+│   ├── erd.png
+│   ├── api.http                       #   HTTP Client
+│   ├── EventHub.postman_collection.json
+│   ├── EventHub.postman_environment.json
+│   └── postman_setup.sql              #   ubah role akun uji Postman
 ├── Dockerfile
-├── docker-compose.yml                 # app + postgres + redis + mongo
+├── docker-compose.yml                 # postgres + redis + mongo
 ├── .dockerignore
 ├── .env.example
 ├── .gitignore
@@ -287,11 +319,59 @@ API berjalan di `http://localhost:8080` (sesuaikan dengan `.env`). Cek dengan:
 curl http://localhost:8080/health
 ```
 
-### Menjalankan semuanya dengan Docker
+## Membuat Akun Admin & Panitia
+
+Registrasi publik selalu membuat akun dengan role `peserta`. Role `admin` dan `panitia` tidak dapat dipilih lewat body registrasi, jadi buat akun terlebih dahulu lalu ubah role-nya langsung di PostgreSQL.
+
+### 1. Daftarkan akun
 
 ```bash
-docker compose up --build
+curl -X POST http://localhost:8080/api/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Admin EventHub","email":"admin@eventhub.test","password":"AdminEvent123"}'
+
+curl -X POST http://localhost:8080/api/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Panitia EventHub","email":"panitia@eventhub.test","password":"PanitiaEvent123"}'
 ```
+
+### 2. Ubah role lewat PostgreSQL
+
+Jika PostgreSQL berjalan lewat Docker Compose:
+
+```bash
+docker compose exec db psql -U eventhub -d eventhub -c \
+  "UPDATE users SET role = 'admin' WHERE email = 'admin@eventhub.test';"
+
+docker compose exec db psql -U eventhub -d eventhub -c \
+  "UPDATE users SET role = 'panitia' WHERE email = 'panitia@eventhub.test';"
+```
+
+Jika PostgreSQL berjalan di luar Docker, gunakan `psql` dengan connection string dari `.env`:
+
+```bash
+psql "$DATABASE_URL" -c "UPDATE users SET role = 'admin' WHERE email = 'admin@eventhub.test';"
+psql "$DATABASE_URL" -c "UPDATE users SET role = 'panitia' WHERE email = 'panitia@eventhub.test';"
+```
+
+Sesuaikan `-U` dan `-d` bila `DB_USER`/`DB_NAME` di `.env` berbeda.
+
+Jika memakai Postman Collection, [`docs/postman_setup.sql`](docs/postman_setup.sql) menjalankan perubahan role untuk ketiga akun uji sekaligus. Pastikan migrasi `migrations/006_create_notifications.sql` sudah diterapkan agar endpoint notifikasi dapat diuji.
+
+### 3. Verifikasi dan login ulang
+
+```bash
+docker compose exec db psql -U eventhub -d eventhub -c \
+  "SELECT id, name, email, role FROM users WHERE email IN ('admin@eventhub.test','panitia@eventhub.test');"
+```
+
+Setelah role diubah, **login ulang** agar token JWT memuat role baru. Access token lama masih membawa role lama sampai masa berlakunya habis.
+
+> Role `admin`/`panitia` hanya untuk pengelolaan. Ganti email dan password contoh di atas sebelum dipakai di lingkungan nyata.
+
+### Menjalankan dengan Docker
+
+`docker-compose.yml` saat ini menyediakan service pendukung PostgreSQL, Redis, dan MongoDB. Jalankan aplikasi Go dari host dengan `go run . -role=all` seperti pada langkah sebelumnya.
 
 > Catatan: migrasi SQL dijalankan otomatis oleh PostgreSQL saat volume data masih baru. Jika skema berubah, jalankan `docker compose down -v` lalu `up` lagi.
 
