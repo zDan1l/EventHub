@@ -252,11 +252,17 @@ paths:
                     is_active: true
                     created_at: "2026-12-16T10:00:00Z"
         "401":
-          description: Email atau password salah, atau akun nonaktif
+          description: Email atau password salah
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
               example: { success: false, message: "email atau password salah" }
+        "403":
+          description: Akun pengguna dinonaktifkan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              example: { success: false, message: "akun tidak aktif" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationError" }
         "429":
@@ -314,11 +320,17 @@ paths:
                     is_active: true
                     created_at: "2026-12-16T10:00:00Z"
         "401":
-          description: Refresh token tidak valid, kedaluwarsa, atau sudah dipakai
+          description: Refresh token tidak valid, kedaluwarsa, sudah dipakai, atau user tidak ditemukan
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
               example: { success: false, message: "refresh token tidak valid" }
+        "403":
+          description: Akun pengguna dinonaktifkan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              example: { success: false, message: "akun tidak aktif" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationError" }
         "500": { $ref: "#/components/responses/InternalError" }

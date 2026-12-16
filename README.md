@@ -2,6 +2,8 @@
 
 Backend untuk membuat event kampus, mengelola pendaftaran, dan mengatur peserta kegiatan. Dibangun dengan **Go** dan **Clean Architecture** mengikuti modul praktikum, dengan tiga penyimpanan: **PostgreSQL**, **Redis**, dan **MongoDB**.
 
+> **Dokumentasi API:** setelah aplikasi berjalan, buka **Swagger UI** di [`/docs`](http://localhost:8080/docs). Spesifikasi **OpenAPI 3.0.3** tersedia di [`api/openapi.yaml`](api/openapi.yaml).
+
 ## Deskripsi
 
 EventHub membantu panitia kegiatan dan mahasiswa mengelola event kampus (seminar, workshop, lomba) secara online.
@@ -20,7 +22,7 @@ Sistem menjamin satu peserta hanya punya satu pendaftaran aktif per event, dan j
 
 ## Fitur
 
-Status: ✅ selesai · ⏳ direncanakan
+Status: ✅ seluruh fitur selesai
 
 Seluruh **22 fitur** di bawah sudah terimplementasi dan ter-*wiring* penuh (route → service → repository).
 
@@ -138,26 +140,40 @@ Tiga penyimpanan dipakai sesuai karakter datanya, bukan sekadar ditempelkan:
 
 ### ERD
 
-> _TODO: lampirkan gambar ERD (dbdiagram.io / draw.io) di `docs/erd.png`._
+```mermaid
+erDiagram
+    users ||--o{ events : "created_by"
+    event_categories ||--o{ events : "category_id"
+    users ||--o{ registrations : "user_id"
+    events ||--o{ registrations : "event_id"
+    registrations ||--o| attendances : "registration_id"
+    users ||--o{ attendances : "checked_in_by"
+    users ||--o{ notifications : "user_id"
+```
+
+Koleksi MongoDB (`event_reviews`, `activity_logs`) tidak memakai *foreign key*; nilai `event_id`, `user_id`, dan `actor_id` di dalamnya adalah referensi logis ke data PostgreSQL.
 
 ## Daftar Endpoint API
 
-Semua endpoint diawali `/api/v1`, **kecuali** `/health`, `/docs`, dan
-`/openapi.yaml` yang berada di root. Tanda 🔒 berarti wajib *access token*.
+Semua endpoint fitur diawali `/api/v1`. `/health`, `/docs`, dan `/openapi.yaml` berada di root. Tanda 🔒 berarti wajib *access token*.
 
 | Method | Endpoint | Akses |
 | --- | --- | --- |
 | `GET` | `/health` | Publik |
+| `GET` | `/docs` | Publik (Swagger UI) |
+| `GET` | `/openapi.yaml` | Publik (spesifikasi OpenAPI) |
 | `POST` | `/auth/register` | Publik |
 | `POST` | `/auth/login` | Publik |
 | `POST` | `/auth/refresh` | Publik |
 | `POST` | `/auth/logout` | 🔒 Semua |
 | `GET` | `/auth/me` | 🔒 Semua |
-| `GET` | `/categories` | Publik |
-| `POST` `PUT` `DELETE` | `/categories` · `/categories/:id` | 🔒 Admin |
+| `GET` | `/categories` · `/categories/:id` | Publik |
+| `POST` | `/categories` | 🔒 Admin |
+| `PUT` `PATCH` `DELETE` | `/categories/:id` | 🔒 Admin |
 | `GET` | `/events` (`?q=&category=&from=&to=&page=&limit=`) | Publik |
 | `GET` | `/events/:id` | Publik |
-| `POST` `PUT` `DELETE` | `/events` · `/events/:id` | 🔒 Admin |
+| `POST` | `/events` | 🔒 Admin |
+| `PUT` `DELETE` | `/events/:id` | 🔒 Admin |
 | `POST` | `/events/:id/registrations` | 🔒 Peserta |
 | `GET` | `/events/:id/registrations` | 🔒 Panitia |
 | `GET` | `/registrations/me` | 🔒 Peserta |
@@ -168,15 +184,15 @@ Semua endpoint diawali `/api/v1`, **kecuali** `/health`, `/docs`, dan
 | `GET` | `/notifications` | 🔒 Semua |
 | `PATCH` | `/notifications/:id/read` | 🔒 Semua |
 | `POST` | `/events/:id/reviews` | 🔒 Peserta |
-| `GET` | `/events/:id/reviews` | Publik |
-| `GET` | `/activity-logs` | 🔒 Admin |
+| `GET` | `/events/:id/reviews` (`?page=&limit=`) | Publik |
+| `GET` | `/activity-logs` (`?actor_id=&action=&from=&to=&page=&limit=`) | 🔒 Admin |
 
 ## Dokumentasi API (Swagger / OpenAPI)
 
-Kontrak lengkap seluruh endpoint tersedia sebagai **OpenAPI 3.0.3** di
-[`api/openapi.yaml`](api/openapi.yaml) — mencakup 30 operasi, seluruh skema
-request/response, contoh isi, serta setiap kemungkinan kode error beserta
-pesannya.
+Kontrak seluruh endpoint API tersedia sebagai **OpenAPI 3.0.3** di
+[`api/openapi.yaml`](api/openapi.yaml) — mencakup **30 operasi** (20 *path*,
+termasuk `/health`), seluruh skema request/response, contoh isi, serta setiap
+kemungkinan kode error beserta pesannya.
 
 Jalankan aplikasi, lalu buka:
 
@@ -185,12 +201,13 @@ Jalankan aplikasi, lalu buka:
 | <http://localhost:8080/docs> | Tampilan **Swagger UI** (interaktif, bisa *Try it out*) |
 | <http://localhost:8080/openapi.yaml> | Spesifikasi mentah, siap diimpor ke Postman |
 
-Cara memakai Swagger UI dengan endpoint yang terkunci 🔒:
+Kedua alamat dokumentasi tersebut dapat diakses tanpa token. Cara memakai
+Swagger UI dengan endpoint yang terkunci 🔒:
 
-1. Jalankan `POST /auth/login`, salin `access_token` dari response.
-2. Klik tombol **Authorize**, tempel tokennya (cukup tokennya saja, tanpa
-   menulis `Bearer`), lalu **Authorize**.
-3. Seluruh endpoint 🔒 kini bisa dicoba langsung dari halaman itu.
+1. Siapkan akun dengan role yang sesuai (lihat [Membuat Akun Admin & Panitia](#membuat-akun-admin--panitia)).
+2. Buka `/docs`, jalankan `POST /auth/login`, lalu salin `access_token` dari response.
+3. Klik tombol **Authorize**, tempel tokennya (cukup tokennya saja, tanpa menulis `Bearer`), lalu **Authorize**.
+4. Seluruh endpoint 🔒 kini bisa dicoba langsung dari halaman tersebut.
 
 Catatan:
 
@@ -224,7 +241,8 @@ eventhub/
 │   │   ├── registration.go
 │   │   ├── attendance.go
 │   │   ├── notification.go
-│   │   └── review.go
+│   │   ├── review.go
+│   │   └── activity_log.go
 │   ├── repository/                    # Akses data
 │   │   ├── common.go                  #   error sentinel bersama
 │   │   ├── tx.go                      #   transaction manager
@@ -248,7 +266,8 @@ eventhub/
 │       ├── notification_service.go
 │       ├── notification_worker.go     #   consumer antrean notifikasi
 │       ├── review_service.go
-│       └── activity_log_service.go
+│       ├── activity_log_service.go
+│       └── activity_recorder.go        #   pencatat activity log asinkron
 ├── route/                             # Endpoint + injeksi dependency
 │   ├── route.go                       #   Setup + Dependencies
 │   ├── docs_routes.go                 #   Swagger UI + spesifikasi OpenAPI
@@ -268,7 +287,8 @@ eventhub/
 ├── helper/                            # Lintas-layer
 │   ├── response.go                    #   WebResponse / envelope
 │   ├── errors.go                      #   AppError
-│   ├── jwt.go                         #   JWTManager + CurrentUser
+│   ├── auth.go                        #   CurrentUser & konstanta role
+│   ├── jwt.go                         #   JWTManager
 │   ├── validator.go
 │   ├── pagination.go
 │   └── ticket.go                      #   generator kode tiket
@@ -280,9 +300,8 @@ eventhub/
 │   ├── redis.go
 │   └── mongo.go
 ├── migrations/                        # skema SQL 001..00n
-├── docs/                              # ERD & dokumentasi
 ├── Dockerfile
-├── docker-compose.yml                 # app + postgres + redis + mongo
+├── docker-compose.yml                 # service pendukung: postgres + redis + mongo
 ├── .dockerignore
 ├── .env.example
 ├── .gitignore
@@ -298,6 +317,7 @@ eventhub/
 - **Antrean:** Asynq (broker Redis)
 - **Autentikasi:** JWT (access + refresh token), bcrypt
 - **Kontainerisasi:** Docker & Docker Compose
+- **Dokumentasi API:** OpenAPI 3.0.3 + Swagger UI
 - **Arsitektur:** Clean Architecture (model → repository → service → route)
 
 ## Cara Menjalankan
@@ -329,13 +349,32 @@ API berjalan di `http://localhost:8080` (sesuaikan dengan `.env`). Cek dengan:
 curl http://localhost:8080/health
 ```
 
-### Menjalankan semuanya dengan Docker
+### Menjalankan dengan Docker Compose
+
+`docker-compose.yml` saat ini hanya menyediakan service pendukung PostgreSQL, Redis, dan MongoDB. Jalankan aplikasi Go dari host dengan `go run . -role=all`.
+
+> Catatan: migrasi SQL dijalankan otomatis oleh PostgreSQL saat volume data masih baru. Jika skema berubah, jalankan `docker compose down -v` lalu `up` lagi. Service `mongo` belum memetakan port `27017` ke host; tambahkan pemetaan port tersebut bila MongoDB diakses dari host.
+
+## Membuat Akun Admin & Panitia
+
+Registrasi publik (`POST /api/v1/auth/register`) selalu membuat akun dengan role `peserta`. Untuk mencoba endpoint admin/panitia melalui Swagger UI:
+
+1. Daftarkan akun lewat `POST /api/v1/auth/register` (atau Swagger UI).
+2. Ubah role akun langsung di PostgreSQL:
 
 ```bash
-docker compose up --build
+docker compose exec db psql -U eventhub -d eventhub -c \
+  "UPDATE users SET role = 'admin' WHERE email = 'admin@eventhub.test';"
+
+docker compose exec db psql -U eventhub -d eventhub -c \
+  "UPDATE users SET role = 'panitia' WHERE email = 'panitia@eventhub.test';"
 ```
 
-> Catatan: migrasi SQL dijalankan otomatis oleh PostgreSQL saat volume data masih baru. Jika skema berubah, jalankan `docker compose down -v` lalu `up` lagi.
+Sesuaikan `DB_USER`/`DB_NAME` bila berbeda, atau gunakan `psql "$DATABASE_URL" -c "..."` jika PostgreSQL tidak berjalan lewat Docker Compose.
+
+3. **Login ulang** agar JWT memuat role terbaru, lalu masukkan `access_token` ke tombol **Authorize** di Swagger UI.
+
+> Role `admin`/`panitia` hanya untuk pengelolaan. Ganti kredensial contoh sebelum dipakai di lingkungan nyata.
 
 ## Anggota Kelompok
 
