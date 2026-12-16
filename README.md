@@ -22,16 +22,18 @@ Sistem menjamin satu peserta hanya punya satu pendaftaran aktif per event, dan j
 
 Status: ✅ selesai · ⏳ direncanakan
 
+Seluruh **22 fitur** di bawah sudah terimplementasi dan ter-*wiring* penuh (route → service → repository).
+
 ### A. Autentikasi & Sesi
 
 | No | Fitur | Role | Status |
 | --- | --- | --- | --- |
-| 1 | Registrasi akun | Semua | ⏳ |
-| 2 | Login (JWT *access token* + *refresh token*) | Semua | ⏳ |
-| 3 | Perpanjang sesi lewat *refresh token* | Semua | ⏳ |
-| 4 | Logout (token lama di-*blacklist*) | Semua | ⏳ |
-| 5 | Lihat profil sendiri | Semua | ⏳ |
-| 6 | Pembatasan percobaan login (*rate limit*) | Sistem | ⏳ |
+| 1 | Registrasi akun | Semua | ✅ |
+| 2 | Login (JWT *access token* + *refresh token*) | Semua | ✅ |
+| 3 | Perpanjang sesi lewat *refresh token* | Semua | ✅ |
+| 4 | Logout (token lama di-*blacklist*) | Semua | ✅ |
+| 5 | Lihat profil sendiri | Semua | ✅ |
+| 6 | Pembatasan percobaan login (*rate limit*) | Sistem | ✅ |
 
 ### B. Katalog Event
 
@@ -39,45 +41,45 @@ Status: ✅ selesai · ⏳ direncanakan
 | --- | --- | --- | --- |
 | 7 | Kelola data event (tambah, lihat, ubah, hapus) | Admin | ✅ |
 | 8 | Lihat daftar & detail event | Semua | ✅ |
-| 9 | Pencarian, filter & pagination event | Semua | ⏳ |
-| 10 | Kelola kategori event | Admin | ⏳ |
+| 9 | Pencarian, filter & pagination event | Semua | ✅ |
+| 10 | Kelola kategori event | Admin | ✅ |
 
 ### C. Pendaftaran
 
 | No | Fitur | Role | Status |
 | --- | --- | --- | --- |
-| 11 | Ajukan pendaftaran ke event (dapat kode tiket) | Peserta | ⏳ |
-| 12 | Setujui / tolak pendaftaran | Panitia | ⏳ |
-| 13 | Batalkan pendaftaran | Peserta | ⏳ |
-| 14 | Riwayat pendaftaran sendiri | Peserta | ⏳ |
-| 15 | Lihat daftar peserta per event | Panitia | ⏳ |
+| 11 | Ajukan pendaftaran ke event (dapat kode tiket) | Peserta | ✅ |
+| 12 | Setujui / tolak pendaftaran | Panitia | ✅ |
+| 13 | Batalkan pendaftaran | Peserta | ✅ |
+| 14 | Riwayat pendaftaran sendiri | Peserta | ✅ |
+| 15 | Lihat daftar peserta per event | Panitia | ✅ |
 
 ### D. Kehadiran Peserta
 
 | No | Fitur | Role | Status |
 | --- | --- | --- | --- |
-| 16 | Check-in peserta memakai kode tiket | Panitia | ⏳ |
-| 17 | Rekap kehadiran per event | Panitia | ⏳ |
+| 16 | Check-in peserta memakai kode tiket | Panitia | ✅ |
+| 17 | Rekap kehadiran per event | Panitia | ✅ |
 
 ### E. Notifikasi
 
 | No | Fitur | Role | Status |
 | --- | --- | --- | --- |
-| 18 | Notifikasi otomatis (asinkron) saat status pendaftaran berubah | Peserta | ⏳ |
-| 19 | Lihat & tandai sudah dibaca | Semua | ⏳ |
+| 18 | Notifikasi otomatis (asinkron) saat status pendaftaran berubah | Peserta | ✅ |
+| 19 | Lihat & tandai sudah dibaca | Semua | ✅ |
 
 ### F. Ulasan Event
 
 | No | Fitur | Role | Status |
 | --- | --- | --- | --- |
-| 20 | Beri ulasan & rating event (khusus peserta yang hadir) | Peserta | ⏳ |
-| 21 | Lihat ulasan & rata-rata rating event | Semua | ⏳ |
+| 20 | Beri ulasan & rating event (khusus peserta yang hadir) | Peserta | ✅ |
+| 21 | Lihat ulasan & rata-rata rating event | Semua | ✅ |
 
 ### G. Audit
 
 | No | Fitur | Role | Status |
 | --- | --- | --- | --- |
-| 22 | Lihat activity log seluruh aksi penting | Admin | ⏳ |
+| 22 | Lihat activity log seluruh aksi penting | Admin | ✅ |
 
 ### Di luar scope (pengembangan lanjutan)
 
