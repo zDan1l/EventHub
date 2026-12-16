@@ -142,7 +142,8 @@ Tiga penyimpanan dipakai sesuai karakter datanya, bukan sekadar ditempelkan:
 
 ## Daftar Endpoint API
 
-Semua endpoint diawali `/api/v1`. Tanda 🔒 berarti wajib *access token*.
+Semua endpoint diawali `/api/v1`, **kecuali** `/health`, `/docs`, dan
+`/openapi.yaml` yang berada di root. Tanda 🔒 berarti wajib *access token*.
 
 | Method | Endpoint | Akses |
 | --- | --- | --- |
@@ -170,6 +171,39 @@ Semua endpoint diawali `/api/v1`. Tanda 🔒 berarti wajib *access token*.
 | `GET` | `/events/:id/reviews` | Publik |
 | `GET` | `/activity-logs` | 🔒 Admin |
 
+## Dokumentasi API (Swagger / OpenAPI)
+
+Kontrak lengkap seluruh endpoint tersedia sebagai **OpenAPI 3.0.3** di
+[`api/openapi.yaml`](api/openapi.yaml) — mencakup 30 operasi, seluruh skema
+request/response, contoh isi, serta setiap kemungkinan kode error beserta
+pesannya.
+
+Jalankan aplikasi, lalu buka:
+
+| Alamat | Isi |
+| --- | --- |
+| <http://localhost:8080/docs> | Tampilan **Swagger UI** (interaktif, bisa *Try it out*) |
+| <http://localhost:8080/openapi.yaml> | Spesifikasi mentah, siap diimpor ke Postman |
+
+Cara memakai Swagger UI dengan endpoint yang terkunci 🔒:
+
+1. Jalankan `POST /auth/login`, salin `access_token` dari response.
+2. Klik tombol **Authorize**, tempel tokennya (cukup tokennya saja, tanpa
+   menulis `Bearer`), lalu **Authorize**.
+3. Seluruh endpoint 🔒 kini bisa dicoba langsung dari halaman itu.
+
+Catatan:
+
+- Spesifikasi **di-embed ke dalam binary** memakai `go:embed`, jadi endpoint di
+  atas tetap berfungsi dari direktori kerja mana pun.
+- Aset tampilan Swagger UI diambil dari CDN, sehingga halaman `/docs`
+  memerlukan koneksi internet. Tanpa internet, `api/openapi.yaml` tetap bisa
+  dibuka langsung di editor atau diimpor ke Postman — halaman `/docs` juga
+  menampilkan pesan dan tautan cadangan bila CDN tidak terjangkau.
+- Semua endpoint `POST`, `PUT`, dan `PATCH` di bawah `/api` **wajib** mengirim
+  header `Content-Type: application/json`, jika tidak akan dibalas
+  `415 Unsupported Media Type`.
+
 ## Struktur Proyek (Clean Architecture)
 
 Mengikuti penamaan layer dari modul praktikum — **tanpa layer `controller` / `handler`**.
@@ -178,6 +212,9 @@ Mengikuti penamaan layer dari modul praktikum — **tanpa layer `controller` / `
 eventhub/
 ├── main.go                            # Composition root: pilih role api | worker | all
 ├── worker.go                          # Composition root worker (Asynq consumer)
+├── api/                               # Kontrak API
+│   ├── openapi.yaml                   #   spesifikasi OpenAPI 3.0.3
+│   └── embed.go                       #   go:embed spec ke dalam binary
 ├── app/                               # Core: domain + application
 │   ├── model/                         # Entity & DTO request/response
 │   │   ├── user.go
@@ -214,12 +251,15 @@ eventhub/
 │       └── activity_log_service.go
 ├── route/                             # Endpoint + injeksi dependency
 │   ├── route.go                       #   Setup + Dependencies
+│   ├── docs_routes.go                 #   Swagger UI + spesifikasi OpenAPI
 │   ├── auth_routes.go
 │   ├── event_routes.go
+│   ├── category_routes.go
 │   ├── registration_routes.go
 │   ├── attendance_routes.go
 │   ├── notification_routes.go
-│   └── review_routes.go
+│   ├── review_routes.go
+│   └── activity_log_routes.go
 ├── middleware/                        # HTTP middleware
 │   ├── middleware.go                  #   recover, CORS, helmet, request logger
 │   ├── auth.go                        #   RequireAuth (JWT)

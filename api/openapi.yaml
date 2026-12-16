@@ -1,0 +1,2216 @@
+openapi: 3.0.3
+
+info:
+  title: EventHub API
+  version: 1.0.0
+  description: |
+    REST API **EventHub — Sistem Pengelolaan Event Kampus**.
+
+    Dibangun dengan Go + Fiber memakai Clean Architecture **tanpa layer controller**:
+    service menerima `*fiber.Ctx` secara langsung.
+
+    ## Bentuk Response
+
+    Seluruh response memakai satu amplop (envelope) yang seragam:
+
+    ```json
+    {
+      "success": true,
+      "message": "detail event",
+      "data": { },
+      "meta": { "page": 1, "limit": 10, "total": 42, "total_pages": 5 },
+      "average_rating": 4.5
+    }
+    ```
+
+    - `data` dihilangkan bila kosong.
+    - `meta` hanya muncul pada endpoint berdaftar (pagination).
+    - `average_rating` hanya muncul pada endpoint daftar ulasan.
+    - Pada response gagal, `success` bernilai `false` dan `data` tidak ada.
+      Khusus error validasi, muncul `errors` berisi peta nama field ke pesan kesalahan.
+
+    ## Autentikasi
+
+    Memakai **dua** JWT dengan secret yang berbeda:
+
+    | Token | Umur | Kegunaan |
+    | --- | --- | --- |
+    | `access_token` | pendek (menit) | dikirim di header `Authorization: Bearer <token>` pada tiap request |
+    | `refresh_token` | panjang (jam) | hanya untuk `POST /auth/refresh` menukar access token baru |
+
+    Catatan penting:
+
+    - **Refresh token dirotasi**: sekali dipakai, token lama langsung dicabut.
+      Memakai refresh token yang sama dua kali akan ditolak `401`.
+    - **Logout benar-benar mencabut akses**: `jti` access token dimasukkan ke
+      blacklist Redis dengan TTL persis sisa umur token, dan dicek pada setiap request.
+
+    ## Role
+
+    | Role | Wewenang |
+    | --- | --- |
+    | `admin` | kelola event & kategori, baca activity log |
+    | `panitia` | setujui/tolak pendaftaran, lihat peserta, check-in kehadiran |
+    | `peserta` | cari & daftar event, batalkan, riwayat, notifikasi, ulasan |
+
+    Role dicek ketat (tanpa hierarki): `admin` **tidak** otomatis mewarisi
+    wewenang `panitia` maupun `peserta`.
+
+    ## Aturan Umum
+
+    - Semua endpoint di bawah `/api` dengan method `POST`, `PUT`, atau `PATCH`
+      **wajib** mengirim header `Content-Type: application/json`, jika tidak
+      akan dibalas `415 Unsupported Media Type`.
+    - Parameter `page` default `1`, `limit` default `10` dan dibatasi maksimal `100`.
+    - Parameter waktu (`from`, `to`) menerima format **RFC3339**
+      (`2026-12-20T09:00:00Z`) atau **`YYYY-MM-DD`**.
+    - Path parameter `id` harus bilangan bulat positif, jika tidak dibalas `400`.
+  contact:
+    name: Kelompok EventHub
+    url: https://github.com/zDan1l/EventHub
+  license:
+    name: Tugas Proyek 1 — Pemrograman Backend Lanjut
+
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local development
+  - url: http://localhost:{port}/api/v1
+    description: Local dengan port kustom (APP_PORT)
+    variables:
+      port:
+        default: "8080"
+
+tags:
+  - name: Health
+    description: Pemeriksaan kesehatan service
+  - name: Autentikasi & Sesi
+    description: Registrasi, login, rotasi token, logout, profil
+  - name: Katalog Event
+    description: CRUD event, pencarian, filter, dan pagination
+  - name: Kategori
+    description: Kelola kategori event
+  - name: Pendaftaran
+    description: Ajukan, setujui, tolak, dan batalkan pendaftaran event
+  - name: Kehadiran
+    description: Check-in peserta memakai kode tiket dan rekap kehadiran
+  - name: Notifikasi
+    description: Notifikasi asinkron hasil perubahan status pendaftaran
+  - name: Ulasan
+    description: Ulasan & rating event (khusus peserta yang hadir)
+  - name: Audit
+    description: Activity log seluruh aksi penting
+
+security:
+  - bearerAuth: []
+
+paths:
+  # ─────────────────────────────── Health ───────────────────────────────
+  /health:
+    get:
+      tags: [Health]
+      summary: Cek kesehatan service
+      description: |
+        Memeriksa koneksi ke PostgreSQL dan MongoDB.
+
+        **Endpoint ini berada di luar `/api/v1`** — alamat lengkapnya
+        `http://localhost:8080/health`.
+      operationId: healthCheck
+      security: []
+      servers:
+        - url: http://localhost:8080
+      responses:
+        "200":
+          description: Service, PostgreSQL, dan MongoDB berjalan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+              example:
+                success: true
+                message: "server, PostgreSQL, and MongoDB is running"
+        "503":
+          description: PostgreSQL atau MongoDB tidak dapat dihubungi
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              examples:
+                postgres:
+                  summary: PostgreSQL mati
+                  value: { success: false, message: "PostgreSQL can't connects" }
+                mongo:
+                  summary: MongoDB mati
+                  value: { success: false, message: "MongoDB can't connects" }
+
+  # ──────────────────────── Autentikasi & Sesi ──────────────────────────
+  /auth/register:
+    post:
+      tags: [Autentikasi & Sesi]
+      summary: Registrasi akun baru
+      description: |
+        Membuat akun baru. Role otomatis diisi **`peserta`** — tidak bisa
+        ditentukan dari request. Password di-hash memakai bcrypt dan email
+        dinormalkan (huruf kecil, dipangkas spasi).
+
+        Endpoint ini **tidak** mengembalikan token; silakan lanjut ke
+        `POST /auth/login`.
+      operationId: authRegister
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+            example:
+              name: "Budi Santoso"
+              email: "budi@kampus.ac.id"
+              password: "Rahasia#2026"
+      responses:
+        "201":
+          description: Registrasi berhasil
+          headers:
+            Location:
+              description: Lokasi profil yang baru dibuat
+              schema: { type: string, example: "/api/v1/auth/me" }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/UserResponse" }
+              example:
+                success: true
+                message: "registrasi berhasil"
+                data:
+                  id: 7
+                  name: "Budi Santoso"
+                  email: "budi@kampus.ac.id"
+                  role: "peserta"
+                  is_active: true
+                  created_at: "2026-12-16T10:00:00Z"
+        "409":
+          description: Email sudah terdaftar
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              example: { success: false, message: "email sudah terdaftar" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /auth/login:
+    post:
+      tags: [Autentikasi & Sesi]
+      summary: Login dan dapatkan sepasang token
+      description: |
+        Mengembalikan `access_token` dan `refresh_token` sekaligus.
+
+        Endpoint ini dilindungi **rate limit berbasis Redis**: percobaan login
+        yang gagal dihitung per email, dan setelah melewati batas
+        (`LOGIN_MAX_ATTEMPTS`) akan diblokir sementara selama
+        `LOGIN_BLOCK_MINUTES`. Hitungan direset begitu login berhasil.
+
+        Demi keamanan, email yang tidak terdaftar dan password yang salah
+        dibalas dengan pesan yang **sama persis**, supaya tidak bisa dipakai
+        menebak email mana yang terdaftar.
+      operationId: authLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+            example:
+              email: "budi@kampus.ac.id"
+              password: "Rahasia#2026"
+      responses:
+        "200":
+          description: Login berhasil
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/AuthResponse" }
+              example:
+                success: true
+                message: "login berhasil"
+                data:
+                  access_token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  refresh_token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  token_type: "Bearer"
+                  expires_in: 900
+                  user:
+                    id: 7
+                    name: "Budi Santoso"
+                    email: "budi@kampus.ac.id"
+                    role: "peserta"
+                    is_active: true
+                    created_at: "2026-12-16T10:00:00Z"
+        "401":
+          description: Email atau password salah, atau akun nonaktif
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              example: { success: false, message: "email atau password salah" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "429":
+          description: Terlalu banyak percobaan login, diblokir sementara
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              example:
+                success: false
+                message: "terlalu banyak percobaan login, coba lagi nanti"
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /auth/refresh:
+    post:
+      tags: [Autentikasi & Sesi]
+      summary: Tukar refresh token dengan sepasang token baru
+      description: |
+        **Rotasi token**: refresh token yang dikirim langsung dicabut dan
+        diganti pasangan token yang baru. Artinya satu refresh token hanya
+        sah **sekali pakai** — percobaan kedua dengan token yang sama akan
+        dibalas `401`.
+      operationId: authRefresh
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RefreshRequest" }
+            example:
+              refresh_token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+      responses:
+        "200":
+          description: Token berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/AuthResponse" }
+              example:
+                success: true
+                message: "token diperbarui"
+                data:
+                  access_token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  refresh_token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  token_type: "Bearer"
+                  expires_in: 900
+                  user:
+                    id: 7
+                    name: "Budi Santoso"
+                    email: "budi@kampus.ac.id"
+                    role: "peserta"
+                    is_active: true
+                    created_at: "2026-12-16T10:00:00Z"
+        "401":
+          description: Refresh token tidak valid, kedaluwarsa, atau sudah dipakai
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              example: { success: false, message: "refresh token tidak valid" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /auth/logout:
+    post:
+      tags: [Autentikasi & Sesi]
+      summary: Logout dan cabut token
+      description: |
+        Memasukkan `jti` access token saat ini ke **blacklist Redis** dengan TTL
+        persis sisa umur token tersebut, sehingga token langsung tidak berlaku
+        walaupun belum kedaluwarsa.
+
+        Bila body menyertakan `refresh_token`, token itu ikut dicabut.
+      operationId: authLogout
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RefreshRequest" }
+            example:
+              refresh_token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+      responses:
+        "200":
+          description: Logout berhasil
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Envelope" }
+              example: { success: true, message: "logout berhasil" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /auth/me:
+    get:
+      tags: [Autentikasi & Sesi]
+      summary: Lihat profil sendiri
+      operationId: authMe
+      responses:
+        "200":
+          description: Profil pengguna yang sedang login
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/UserResponse" }
+              example:
+                success: true
+                message: "profil pengguna"
+                data:
+                  id: 7
+                  name: "Budi Santoso"
+                  email: "budi@kampus.ac.id"
+                  role: "peserta"
+                  is_active: true
+                  created_at: "2026-12-16T10:00:00Z"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: User pada token sudah tidak ada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              example: { success: false, message: "user tidak ditemukan" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  # ───────────────────────────── Katalog Event ──────────────────────────
+  /events:
+    get:
+      tags: [Katalog Event]
+      summary: Daftar event dengan pencarian, filter, dan pagination
+      description: |
+        Endpoint publik. Hasilnya **di-cache di Redis** memakai pola *cache-aside*
+        dengan TTL 60 detik; setiap kombinasi filter punya entri cache sendiri.
+        Cache otomatis dibersihkan setiap ada event dibuat, diubah, atau dihapus.
+
+        Bila Redis tidak tersedia, endpoint tetap berfungsi dengan membaca
+        langsung dari PostgreSQL.
+      operationId: listEvents
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: Kata kunci pencarian pada judul & deskripsi event
+          schema: { type: string }
+          example: "workshop go"
+        - name: category
+          in: query
+          description: Filter berdasarkan **slug** kategori
+          schema: { type: string }
+          example: "seminar"
+        - name: from
+          in: query
+          description: Batas awal waktu mulai event (RFC3339 atau `YYYY-MM-DD`)
+          schema: { type: string }
+          example: "2026-12-01"
+        - name: to
+          in: query
+          description: Batas akhir waktu mulai event (RFC3339 atau `YYYY-MM-DD`)
+          schema: { type: string }
+          example: "2026-12-31"
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Daftar event
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/EventResponse" }
+                      meta: { $ref: "#/components/schemas/Meta" }
+              example:
+                success: true
+                message: "daftar event"
+                data:
+                  - id: 1
+                    category: { id: 2, name: "Workshop", slug: "workshop", created_at: "2026-11-01T08:00:00Z" }
+                    title: "Workshop Backend Go"
+                    description: "Belajar membangun REST API dengan Go dan Fiber."
+                    location: "Lab Komputer 3"
+                    start_time: "2026-12-20T09:00:00Z"
+                    end_time: "2026-12-20T15:00:00Z"
+                    quota: 100
+                    remaining_quota: 42
+                    is_active: true
+                    created_at: "2026-11-20T08:00:00Z"
+                meta: { page: 1, limit: 10, total: 1, total_pages: 1 }
+        "400":
+          description: Format `from`/`to` tidak valid atau rentang waktu terbalik
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              examples:
+                format:
+                  summary: Format salah
+                  value:
+                    success: false
+                    message: "format from tidak valid, gunakan RFC3339 atau YYYY-MM-DD"
+                range:
+                  summary: Rentang terbalik
+                  value:
+                    success: false
+                    message: "rentang waktu tidak valid: from lebih besar dari to"
+        "500": { $ref: "#/components/responses/InternalError" }
+
+    post:
+      tags: [Katalog Event]
+      summary: Tambah event baru
+      description: Khusus **Admin**. Membuat event dan membersihkan cache daftar event.
+      operationId: createEvent
+      parameters:
+        - $ref: "#/components/parameters/RoleAdminNote"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateEventRequest" }
+            example:
+              category_id: 2
+              title: "Workshop Backend Go"
+              description: "Belajar membangun REST API dengan Go dan Fiber."
+              location: "Lab Komputer 3"
+              start_time: "2026-12-20T09:00:00Z"
+              end_time: "2026-12-20T15:00:00Z"
+              quota: 100
+              is_active: true
+      responses:
+        "201":
+          description: Event berhasil dibuat
+          headers:
+            Location:
+              description: Lokasi event yang baru dibuat
+              schema: { type: string, example: "/api/v1/events/1" }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/EventResponse" }
+              example:
+                success: true
+                message: "event berhasil dibuat"
+                data:
+                  id: 1
+                  category: { id: 2, name: "Workshop", slug: "workshop", created_at: "2026-11-01T08:00:00Z" }
+                  title: "Workshop Backend Go"
+                  description: "Belajar membangun REST API dengan Go dan Fiber."
+                  location: "Lab Komputer 3"
+                  start_time: "2026-12-20T09:00:00Z"
+                  end_time: "2026-12-20T15:00:00Z"
+                  quota: 100
+                  remaining_quota: 100
+                  is_active: true
+                  created_at: "2026-12-16T10:00:00Z"
+        "400": { $ref: "#/components/responses/BadRequestBody" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /events/{id}:
+    parameters:
+      - $ref: "#/components/parameters/EventIdPath"
+    get:
+      tags: [Katalog Event]
+      summary: Detail satu event
+      description: Endpoint publik. Hasilnya di-cache di Redis dengan TTL 5 menit.
+      operationId: getEventById
+      security: []
+      responses:
+        "200":
+          description: Detail event
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/EventResponse" }
+              example:
+                success: true
+                message: "detail event"
+                data:
+                  id: 1
+                  category: { id: 2, name: "Workshop", slug: "workshop", created_at: "2026-11-01T08:00:00Z" }
+                  title: "Workshop Backend Go"
+                  description: "Belajar membangun REST API dengan Go dan Fiber."
+                  location: "Lab Komputer 3"
+                  start_time: "2026-12-20T09:00:00Z"
+                  end_time: "2026-12-20T15:00:00Z"
+                  quota: 100
+                  remaining_quota: 42
+                  is_active: true
+                  created_at: "2026-11-20T08:00:00Z"
+        "400": { $ref: "#/components/responses/InvalidId" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+    put:
+      tags: [Katalog Event]
+      summary: Ubah data event
+      description: |
+        Khusus **Admin**. Bersifat *partial update*: hanya field yang dikirim
+        yang diubah, field yang dihilangkan dibiarkan apa adanya.
+      operationId: updateEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateEventRequest" }
+            example:
+              title: "Workshop Backend Go (Batch 2)"
+              quota: 120
+      responses:
+        "200":
+          description: Event berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/EventResponse" }
+              example:
+                success: true
+                message: "event berhasil diperbarui"
+                data:
+                  id: 1
+                  category: { id: 2, name: "Workshop", slug: "workshop", created_at: "2026-11-01T08:00:00Z" }
+                  title: "Workshop Backend Go (Batch 2)"
+                  description: "Belajar membangun REST API dengan Go dan Fiber."
+                  location: "Lab Komputer 3"
+                  start_time: "2026-12-20T09:00:00Z"
+                  end_time: "2026-12-20T15:00:00Z"
+                  quota: 120
+                  remaining_quota: 62
+                  is_active: true
+                  created_at: "2026-11-20T08:00:00Z"
+        "400": { $ref: "#/components/responses/BadRequestBody" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+    delete:
+      tags: [Katalog Event]
+      summary: Hapus event
+      description: Khusus **Admin**. Tidak mengembalikan body.
+      operationId: deleteEvent
+      responses:
+        "204":
+          description: Event berhasil dihapus (tanpa body)
+        "400": { $ref: "#/components/responses/InvalidId" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  # ─────────────────────────────── Kategori ─────────────────────────────
+  /categories:
+    get:
+      tags: [Kategori]
+      summary: Daftar seluruh kategori
+      description: Endpoint publik. Mengembalikan seluruh kategori tanpa pagination.
+      operationId: listCategories
+      security: []
+      responses:
+        "200":
+          description: Daftar kategori
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Category" }
+              example:
+                success: true
+                message: "daftar kategori"
+                data:
+                  - { id: 1, name: "Seminar", slug: "seminar", created_at: "2026-11-01T08:00:00Z" }
+                  - { id: 2, name: "Workshop", slug: "workshop", created_at: "2026-11-01T08:00:00Z" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+    post:
+      tags: [Kategori]
+      summary: Tambah kategori
+      description: Khusus **Admin**. `slug` harus unik.
+      operationId: createCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateCategoryRequest" }
+            example: { name: "Workshop", slug: "workshop" }
+      responses:
+        "201":
+          description: Kategori berhasil dibuat
+          headers:
+            Location:
+              description: Lokasi kategori yang baru dibuat
+              schema: { type: string, example: "/api/v1/categories/2" }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Category" }
+              example:
+                success: true
+                message: "kategori berhasil dibuat"
+                data: { id: 2, name: "Workshop", slug: "workshop", created_at: "2026-12-16T10:00:00Z" }
+        "400": { $ref: "#/components/responses/BadRequestBody" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "409": { $ref: "#/components/responses/CategorySlugConflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /categories/{id}:
+    parameters:
+      - $ref: "#/components/parameters/CategoryIdPath"
+    get:
+      tags: [Kategori]
+      summary: Detail satu kategori
+      operationId: getCategoryById
+      security: []
+      responses:
+        "200":
+          description: Detail kategori
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Category" }
+              example:
+                success: true
+                message: "detail kategori"
+                data: { id: 2, name: "Workshop", slug: "workshop", created_at: "2026-11-01T08:00:00Z" }
+        "400": { $ref: "#/components/responses/InvalidId" }
+        "404": { $ref: "#/components/responses/CategoryNotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+    put:
+      tags: [Kategori]
+      summary: Ganti seluruh data kategori
+      description: |
+        Khusus **Admin**. Bersifat *replace* — `name` dan `slug` keduanya wajib dikirim.
+        Untuk mengubah sebagian field saja, gunakan `PATCH`.
+      operationId: replaceCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReplaceCategoryRequest" }
+            example: { name: "Workshop Teknis", slug: "workshop-teknis" }
+      responses:
+        "200":
+          description: Kategori berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Category" }
+              example:
+                success: true
+                message: "kategori berhasil diperbarui"
+                data: { id: 2, name: "Workshop Teknis", slug: "workshop-teknis", created_at: "2026-11-01T08:00:00Z" }
+        "400": { $ref: "#/components/responses/BadRequestBody" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "404": { $ref: "#/components/responses/CategoryNotFound" }
+        "409": { $ref: "#/components/responses/CategorySlugConflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+    patch:
+      tags: [Kategori]
+      summary: Ubah sebagian data kategori
+      description: Khusus **Admin**. Hanya field yang dikirim yang diubah.
+      operationId: patchCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PatchCategoryRequest" }
+            example: { name: "Workshop Teknis" }
+      responses:
+        "200":
+          description: Kategori berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Category" }
+              example:
+                success: true
+                message: "kategori berhasil diperbarui"
+                data: { id: 2, name: "Workshop Teknis", slug: "workshop", created_at: "2026-11-01T08:00:00Z" }
+        "400": { $ref: "#/components/responses/BadRequestBody" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "404": { $ref: "#/components/responses/CategoryNotFound" }
+        "409": { $ref: "#/components/responses/CategorySlugConflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+    delete:
+      tags: [Kategori]
+      summary: Hapus kategori
+      description: Khusus **Admin**. Tidak mengembalikan body.
+      operationId: deleteCategory
+      responses:
+        "204":
+          description: Kategori berhasil dihapus (tanpa body)
+        "400": { $ref: "#/components/responses/InvalidId" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "404": { $ref: "#/components/responses/CategoryNotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  # ────────────────────────────── Pendaftaran ───────────────────────────
+  /events/{id}/registrations:
+    parameters:
+      - $ref: "#/components/parameters/EventIdPath"
+    post:
+      tags: [Pendaftaran]
+      summary: Ajukan pendaftaran ke event
+      description: |
+        Khusus **Peserta**. Tidak memerlukan body.
+
+        Pendaftaran dibuat dengan status **`pending`** dan peserta langsung
+        menerima **kode tiket** berformat `EVT-XXXXXX`. Kode tiket inilah yang
+        dipakai panitia untuk check-in di hari pelaksanaan.
+
+        Kuota **belum** dipotong pada tahap ini — pemotongan kuota terjadi saat
+        panitia menyetujui pendaftaran.
+
+        Satu peserta hanya boleh punya **satu pendaftaran aktif** (`pending` atau
+        `approved`) per event. Namun bila pendaftaran sebelumnya berstatus
+        `cancelled` atau `rejected`, peserta **boleh mendaftar lagi**.
+      operationId: createRegistration
+      responses:
+        "201":
+          description: Pendaftaran berhasil dibuat
+          headers:
+            Location:
+              description: Lokasi pendaftaran yang baru dibuat
+              schema: { type: string, example: "/api/v1/registrations/15" }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/RegistrationResponse" }
+              example:
+                success: true
+                message: "pendaftaran berhasil dibuat"
+                data:
+                  id: 15
+                  user_id: 7
+                  event_id: 1
+                  ticket_code: "EVT-7KQ2M9"
+                  status: "pending"
+                  created_at: "2026-12-16T10:05:00Z"
+                  updated_at: "2026-12-16T10:05:00Z"
+        "400": { $ref: "#/components/responses/InvalidId" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409":
+          description: Event tidak aktif, sudah berakhir, atau peserta sudah terdaftar
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              examples:
+                sudahTerdaftar:
+                  summary: Sudah punya pendaftaran aktif
+                  value: { success: false, message: "sudah terdaftar pada event ini" }
+                tidakAktif:
+                  summary: Event dinonaktifkan
+                  value: { success: false, message: "event tidak aktif" }
+                sudahBerakhir:
+                  summary: Event sudah lewat
+                  value: { success: false, message: "event sudah berakhir" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+    get:
+      tags: [Pendaftaran]
+      summary: Daftar peserta pada satu event
+      description: Khusus **Panitia**. Menampilkan seluruh pendaftaran pada event beserta data pesertanya.
+      operationId: listEventParticipants
+      responses:
+        "200":
+          description: Daftar peserta event
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/EventParticipantResponse" }
+              example:
+                success: true
+                message: "daftar peserta event"
+                data:
+                  - id: 15
+                    user_id: 7
+                    user_name: "Budi Santoso"
+                    user_email: "budi@kampus.ac.id"
+                    ticket_code: "EVT-7KQ2M9"
+                    status: "approved"
+                    created_at: "2026-12-16T10:05:00Z"
+                    updated_at: "2026-12-16T10:30:00Z"
+        "400": { $ref: "#/components/responses/InvalidId" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /registrations/me:
+    get:
+      tags: [Pendaftaran]
+      summary: Riwayat pendaftaran sendiri
+      description: Khusus **Peserta**. Menampilkan seluruh pendaftaran milik user yang sedang login, lengkap dengan ringkasan eventnya.
+      operationId: listMyRegistrations
+      responses:
+        "200":
+          description: Riwayat pendaftaran
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/MyRegistrationResponse" }
+              example:
+                success: true
+                message: "riwayat pendaftaran"
+                data:
+                  - id: 15
+                    event_id: 1
+                    event_title: "Workshop Backend Go"
+                    event_location: "Lab Komputer 3"
+                    event_start_time: "2026-12-20T09:00:00Z"
+                    event_end_time: "2026-12-20T15:00:00Z"
+                    ticket_code: "EVT-7KQ2M9"
+                    status: "approved"
+                    created_at: "2026-12-16T10:05:00Z"
+                    updated_at: "2026-12-16T10:30:00Z"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /registrations/{id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/RegistrationIdPath"
+    patch:
+      tags: [Pendaftaran]
+      summary: Setujui pendaftaran
+      description: |
+        Khusus **Panitia**. Tidak memerlukan body. Hanya pendaftaran berstatus
+        `pending` yang bisa disetujui.
+
+        **Pengamanan kuota dua lapis** dipakai di sini:
+
+        1. **Distributed lock di Redis** (`SetNX` dengan TTL 5 detik, kunci
+           `lock:event:<id>:register`) supaya dua proses approve pada event yang
+           sama tidak berjalan bersamaan. Bila lock sedang dipegang proses lain,
+           dibalas `409` dengan pesan *"sedang ada proses lain, coba lagi"*.
+        2. **Verifikasi ulang di dalam transaksi PostgreSQL** — status dibaca
+           ulang dan kuota dihitung ulang sebelum diubah. Bila kuota ternyata
+           sudah penuh, seluruh transaksi di-*rollback* dan dibalas `409`.
+
+        Lapis Redis bersifat optimasi; penjamin kebenarannya adalah lapis
+        transaksi, sehingga kuota tetap aman walau Redis sedang mati.
+
+        Bila berhasil, notifikasi dikirim **secara asinkron** lewat antrean Asynq
+        setelah transaksi di-*commit*.
+      operationId: approveRegistration
+      responses:
+        "200":
+          description: Pendaftaran disetujui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/RegistrationResponse" }
+              example:
+                success: true
+                message: "pendaftaran disetujui"
+                data:
+                  id: 15
+                  user_id: 7
+                  event_id: 1
+                  ticket_code: "EVT-7KQ2M9"
+                  status: "approved"
+                  created_at: "2026-12-16T10:05:00Z"
+                  updated_at: "2026-12-16T10:30:00Z"
+        "400": { $ref: "#/components/responses/InvalidId" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "404": { $ref: "#/components/responses/RegistrationNotFound" }
+        "409":
+          description: Kuota penuh, status bukan `pending`, atau sedang diproses pihak lain
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              examples:
+                kuotaPenuh:
+                  summary: Kuota event habis
+                  value: { success: false, message: "kuota event sudah penuh" }
+                statusSalah:
+                  summary: Bukan dari status pending
+                  value: { success: false, message: "pendaftaran hanya dapat disetujui dari status pending" }
+                sedangDiproses:
+                  summary: Lock Redis sedang dipegang proses lain
+                  value: { success: false, message: "sedang ada proses lain, coba lagi" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /registrations/{id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/RegistrationIdPath"
+    patch:
+      tags: [Pendaftaran]
+      summary: Tolak pendaftaran
+      description: |
+        Khusus **Panitia**. Tidak memerlukan body. Hanya pendaftaran berstatus
+        `pending` yang bisa ditolak. Notifikasi penolakan dikirim asinkron lewat antrean.
+      operationId: rejectRegistration
+      responses:
+        "200":
+          description: Pendaftaran ditolak
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/RegistrationResponse" }
+              example:
+                success: true
+                message: "pendaftaran ditolak"
+                data:
+                  id: 16
+                  user_id: 9
+                  event_id: 1
+                  ticket_code: "EVT-M31QZ8"
+                  status: "rejected"
+                  created_at: "2026-12-16T10:06:00Z"
+                  updated_at: "2026-12-16T10:31:00Z"
+        "400": { $ref: "#/components/responses/InvalidId" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "404": { $ref: "#/components/responses/RegistrationNotFound" }
+        "409":
+          description: Status bukan `pending`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              example: { success: false, message: "perubahan status pendaftaran tidak valid" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /registrations/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/RegistrationIdPath"
+    patch:
+      tags: [Pendaftaran]
+      summary: Batalkan pendaftaran sendiri
+      description: |
+        Khusus **Peserta**, dan **hanya untuk pendaftaran miliknya sendiri** —
+        peserta lain yang mencoba membatalkan akan dibalas `403`.
+
+        Aturan pembatalan:
+
+        | Status saat ini | Boleh dibatalkan? |
+        | --- | --- |
+        | `pending` | selalu boleh |
+        | `approved` | hanya selama event **belum dimulai** |
+        | `rejected` / `cancelled` | tidak boleh |
+      operationId: cancelRegistration
+      responses:
+        "200":
+          description: Pendaftaran berhasil dibatalkan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/RegistrationResponse" }
+              example:
+                success: true
+                message: "pendaftaran berhasil dibatalkan"
+                data:
+                  id: 15
+                  user_id: 7
+                  event_id: 1
+                  ticket_code: "EVT-7KQ2M9"
+                  status: "cancelled"
+                  created_at: "2026-12-16T10:05:00Z"
+                  updated_at: "2026-12-16T11:00:00Z"
+        "400": { $ref: "#/components/responses/InvalidId" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Bukan role peserta, atau pendaftaran milik orang lain
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              examples:
+                bukanMiliknya:
+                  summary: Mencoba membatalkan milik orang lain
+                  value: { success: false, message: "tidak memiliki akses untuk membatalkan pendaftaran ini" }
+                salahRole:
+                  summary: Role tidak diizinkan
+                  value: { success: false, message: "akses ditolak untuk role ini" }
+        "404": { $ref: "#/components/responses/RegistrationNotFound" }
+        "409":
+          description: Event sudah dimulai, atau status tidak memungkinkan dibatalkan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              examples:
+                sudahMulai:
+                  summary: Event sudah berjalan
+                  value: { success: false, message: "pendaftaran tidak dapat dibatalkan karena event sudah dimulai" }
+                statusSalah:
+                  summary: Sudah ditolak atau sudah dibatalkan
+                  value: { success: false, message: "pendaftaran tidak dapat dibatalkan pada status saat ini" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  # ─────────────────────────────── Kehadiran ────────────────────────────
+  /events/{id}/attendances:
+    parameters:
+      - $ref: "#/components/parameters/EventIdPath"
+    post:
+      tags: [Kehadiran]
+      summary: Check-in peserta memakai kode tiket
+      description: |
+        Khusus **Panitia**. Kode tiket dinormalkan lebih dulu (dipangkas spasi
+        dan diubah ke huruf besar), jadi `evt-7kq2m9` tetap diterima.
+
+        Validasi berlapis:
+
+        1. Kode tiket harus ada → jika kosong dibalas `422`.
+        2. Tiket harus terdaftar → jika tidak ada dibalas `404`.
+        3. Tiket harus milik event ini → jika milik event lain dibalas **`400`**
+           (bukan `404`, karena tiketnya memang ada, hanya salah event).
+        4. Pendaftaran harus berstatus `approved` → jika belum dibalas `409`.
+        5. Belum pernah check-in → jika sudah dibalas `409`.
+
+        Check-in ganda dicegah dua kali: pengecekan di aplikasi untuk pesan yang
+        ramah, dan *unique constraint* database sebagai penjamin terakhir saat
+        ada dua request bersamaan.
+      operationId: checkInAttendance
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateAttendanceRequest" }
+            example: { ticket_code: "EVT-7KQ2M9" }
+      responses:
+        "201":
+          description: Check-in berhasil
+          headers:
+            Location:
+              description: Lokasi rekap kehadiran event
+              schema: { type: string, example: "/api/v1/events/1/attendances" }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/AttendanceResponse" }
+              example:
+                success: true
+                message: "check-in berhasil"
+                data:
+                  id: 3
+                  event_id: 1
+                  registration_id: 15
+                  user_id: 7
+                  user_name: "Budi Santoso"
+                  user_email: "budi@kampus.ac.id"
+                  ticket_code: "EVT-7KQ2M9"
+                  checked_in_by: 4
+                  checked_in_by_name: "Panitia Satu"
+                  checked_in_at: "2026-12-20T09:05:00Z"
+        "400":
+          description: Id event tidak valid, body rusak, atau tiket milik event lain
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              examples:
+                tiketEventLain:
+                  summary: Tiket valid tapi untuk event lain
+                  value: { success: false, message: "kode tiket milik event lain" }
+                bodyRusak:
+                  summary: Body bukan JSON yang valid
+                  value: { success: false, message: "body request tidak valid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "404":
+          description: Event atau tiket tidak ditemukan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              examples:
+                eventTidakAda:
+                  summary: Event tidak ditemukan
+                  value: { success: false, message: "event tidak ditemukan" }
+                tiketTidakAda:
+                  summary: Kode tiket tidak terdaftar
+                  value: { success: false, message: "tiket tidak ditemukan pada event ini" }
+        "409":
+          description: Pendaftaran belum disetujui, atau peserta sudah check-in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              examples:
+                belumApproved:
+                  summary: Status masih pending
+                  value: { success: false, message: "check-in hanya untuk pendaftaran yang disetujui" }
+                sudahCheckin:
+                  summary: Sudah pernah check-in
+                  value: { success: false, message: "peserta sudah check-in" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422":
+          description: Kode tiket kosong
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ValidationErrorResponse" }
+              example:
+                success: false
+                message: "validasi gagal"
+                errors: { ticket_code: "kode tiket wajib diisi" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+    get:
+      tags: [Kehadiran]
+      summary: Rekap kehadiran per event
+      description: |
+        Khusus **Panitia**. Selain daftar peserta yang sudah hadir, response juga
+        memuat `approved_count` dan `checked_in_count` sehingga panitia langsung
+        mengetahui tingkat kehadiran tanpa menghitung manual.
+      operationId: listEventAttendances
+      responses:
+        "200":
+          description: Rekap kehadiran event
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/AttendanceRecapResponse" }
+              example:
+                success: true
+                message: "rekap kehadiran event"
+                data:
+                  event_id: 1
+                  approved_count: 58
+                  checked_in_count: 1
+                  attendances:
+                    - id: 3
+                      event_id: 1
+                      registration_id: 15
+                      user_id: 7
+                      user_name: "Budi Santoso"
+                      user_email: "budi@kampus.ac.id"
+                      ticket_code: "EVT-7KQ2M9"
+                      checked_in_by: 4
+                      checked_in_by_name: "Panitia Satu"
+                      checked_in_at: "2026-12-20T09:05:00Z"
+        "400": { $ref: "#/components/responses/InvalidId" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  # ────────────────────────────── Notifikasi ────────────────────────────
+  /notifications:
+    get:
+      tags: [Notifikasi]
+      summary: Daftar notifikasi sendiri
+      description: |
+        Menampilkan notifikasi milik user yang sedang login.
+
+        Notifikasi **tidak** dibuat langsung oleh endpoint pendaftaran. Saat
+        status pendaftaran berubah, aplikasi hanya menitipkan pesan ke antrean
+        **Asynq** di Redis, lalu proses **worker terpisah**
+        (`go run . -role=worker`) yang menyimpannya ke PostgreSQL. Karena itu
+        notifikasi bisa muncul beberapa saat setelah aksinya.
+      operationId: listNotifications
+      responses:
+        "200":
+          description: Daftar notifikasi
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Notification" }
+              example:
+                success: true
+                message: "daftar notifikasi"
+                data:
+                  - id: 21
+                    user_id: 7
+                    type: "registration_approved"
+                    title: "Pendaftaran Disetujui"
+                    body: "Pendaftaran Anda untuk event \"Workshop Backend Go\" telah disetujui. Kode tiket: EVT-7KQ2M9"
+                    is_read: false
+                    created_at: "2026-12-16T10:30:02Z"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /notifications/{id}/read:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Id notifikasi
+        schema: { type: integer, format: int64, minimum: 1 }
+        example: 21
+    patch:
+      tags: [Notifikasi]
+      summary: Tandai notifikasi sudah dibaca
+      description: |
+        Tidak memerlukan body. Operasi ini **dibatasi pada notifikasi milik user
+        yang sedang login** — mencoba menandai notifikasi milik orang lain akan
+        dibalas `404`, bukan `403`, agar keberadaan notifikasi orang lain tidak bocor.
+      operationId: markNotificationRead
+      responses:
+        "200":
+          description: Notifikasi ditandai sudah dibaca
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Envelope" }
+              example: { success: true, message: "notifikasi ditandai sudah dibaca" }
+        "400":
+          description: Id notifikasi tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              example: { success: false, message: "id notifikasi tidak valid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: Notifikasi tidak ditemukan atau bukan milik user ini
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              example: { success: false, message: "notifikasi tidak ditemukan" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  # ──────────────────────────────── Ulasan ──────────────────────────────
+  /events/{id}/reviews:
+    parameters:
+      - $ref: "#/components/parameters/EventIdPath"
+    get:
+      tags: [Ulasan]
+      summary: Daftar ulasan & rata-rata rating event
+      description: |
+        Endpoint publik. Data ulasan disimpan di **MongoDB**.
+
+        Selain `data` dan `meta`, response memuat `average_rating` yang dihitung
+        langsung di MongoDB memakai *aggregation*, bukan dirata-rata di aplikasi.
+      operationId: listEventReviews
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Daftar ulasan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Review" }
+                      meta: { $ref: "#/components/schemas/Meta" }
+                      average_rating:
+                        type: number
+                        format: double
+                        description: Rata-rata rating seluruh ulasan event ini
+                        example: 4.5
+              example:
+                success: true
+                message: "daftar ulasan"
+                data:
+                  - id: "6761f0a1c3d4e5f6a7b8c9d0"
+                    event_id: 1
+                    user_id: 7
+                    user_name: "Budi Santoso"
+                    rating: 5
+                    comment: "Materinya jelas dan praktikumnya membantu."
+                    created_at: "2026-12-21T08:00:00Z"
+                    updated_at: "2026-12-21T08:00:00Z"
+                meta: { page: 1, limit: 10, total: 1, total_pages: 1 }
+                average_rating: 4.5
+        "400": { $ref: "#/components/responses/InvalidId" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+    post:
+      tags: [Ulasan]
+      summary: Beri ulasan & rating event
+      description: |
+        Khusus **Peserta**, dengan tiga syarat berlapis:
+
+        1. **Event harus sudah selesai** (`end_time` sudah lewat) → jika belum, `409`.
+        2. **Peserta harus benar-benar hadir**, yaitu sudah di-*check-in* oleh
+           panitia — bukan sekadar terdaftar → jika belum, `403`.
+        3. **Satu peserta satu ulasan** per event → jika sudah pernah, `409`.
+
+        Syarat ketiga dijaga dua kali: pengecekan di aplikasi, dan *unique index*
+        MongoDB pada gabungan `event_id` + `user_id`.
+      operationId: createEventReview
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateReviewRequest" }
+            example:
+              rating: 5
+              comment: "Materinya jelas dan praktikumnya membantu."
+      responses:
+        "201":
+          description: Ulasan berhasil dibuat
+          headers:
+            Location:
+              description: Lokasi daftar ulasan event
+              schema: { type: string, example: "/api/v1/events/1/reviews" }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Review" }
+              example:
+                success: true
+                message: "ulasan berhasil dibuat"
+                data:
+                  id: "6761f0a1c3d4e5f6a7b8c9d0"
+                  event_id: 1
+                  user_id: 7
+                  user_name: "Budi Santoso"
+                  rating: 5
+                  comment: "Materinya jelas dan praktikumnya membantu."
+                  created_at: "2026-12-21T08:00:00Z"
+                  updated_at: "2026-12-21T08:00:00Z"
+        "400": { $ref: "#/components/responses/BadRequestBody" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Bukan role peserta, atau peserta tidak hadir pada event ini
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              example:
+                success: false
+                message: "hanya peserta yang hadir yang dapat memberi ulasan"
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409":
+          description: Event belum selesai, atau peserta sudah pernah mengulas
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              examples:
+                belumSelesai:
+                  summary: Event masih berlangsung
+                  value: { success: false, message: "event belum selesai" }
+                sudahMengulas:
+                  summary: Sudah pernah memberi ulasan
+                  value: { success: false, message: "kamu sudah memberi ulasan untuk event ini" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422":
+          description: Rating di luar rentang 1–5
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ValidationErrorResponse" }
+              example:
+                success: false
+                message: "validasi gagal"
+                errors: { rating: "rating harus bernilai antara 1 sampai 5" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  # ──────────────────────────────── Audit ───────────────────────────────
+  /activity-logs:
+    get:
+      tags: [Audit]
+      summary: Lihat activity log seluruh aksi penting
+      description: |
+        Khusus **Admin**. Data disimpan di **MongoDB**.
+
+        Setiap aksi penting dicatat lengkap dengan pelakunya (`actor_id`,
+        `actor_role`), `request_id`, `ip`, serta kondisi data **sebelum**
+        (`before`) dan **sesudah** (`after`) perubahan. Isi `before`/`after`
+        sengaja bertipe bebas karena berbeda-beda tergantung jenis aksinya —
+        inilah alasan utama bagian ini memakai MongoDB, bukan tabel SQL.
+
+        Pencatatan berjalan **asinkron**: kegagalan menulis log tidak pernah
+        menggagalkan aksi utamanya.
+      operationId: listActivityLogs
+      parameters:
+        - name: action
+          in: query
+          description: Filter berdasarkan jenis aksi
+          schema:
+            type: string
+            enum:
+              - auth.login
+              - event.created
+              - event.updated
+              - event.deleted
+              - category.created
+              - category.updated
+              - category.deleted
+              - registration.created
+              - registration.approved
+              - registration.rejected
+              - registration.cancelled
+              - attendance.checked_in
+          example: "registration.approved"
+        - name: actor_id
+          in: query
+          description: Filter berdasarkan id pelaku
+          schema: { type: integer, minimum: 1 }
+          example: 4
+        - name: from
+          in: query
+          description: Batas awal waktu pencatatan (RFC3339 atau `YYYY-MM-DD`)
+          schema: { type: string }
+          example: "2026-12-01"
+        - name: to
+          in: query
+          description: Batas akhir waktu pencatatan (RFC3339 atau `YYYY-MM-DD`)
+          schema: { type: string }
+          example: "2026-12-31"
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Daftar activity log
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/ActivityLog" }
+                      meta: { $ref: "#/components/schemas/Meta" }
+              example:
+                success: true
+                message: "daftar activity log"
+                data:
+                  - id: "6761f0a1c3d4e5f6a7b8c9d1"
+                    actor_id: 4
+                    actor_role: "panitia"
+                    action: "registration.approved"
+                    entity: { type: "registration", id: 15 }
+                    before: { user_id: 7, event_id: 1, ticket_code: "EVT-7KQ2M9", status: "pending" }
+                    after: { user_id: 7, event_id: 1, ticket_code: "EVT-7KQ2M9", status: "approved" }
+                    note: null
+                    request_id: "9f1c2b7a-4d3e-4f5a-8b9c-0d1e2f3a4b5c"
+                    ip: "127.0.0.1"
+                    created_at: "2026-12-16T10:30:00Z"
+                meta: { page: 1, limit: 10, total: 1, total_pages: 1 }
+        "400":
+          description: Filter tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+              examples:
+                actorId:
+                  summary: actor_id bukan bilangan positif
+                  value: { success: false, message: "actor_id tidak valid" }
+                format:
+                  summary: Format tanggal salah
+                  value:
+                    success: false
+                    message: "format from tidak valid, gunakan RFC3339 atau YYYY-MM-DD"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenRole" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Kirim **access token** pada header:
+
+        ```
+        Authorization: Bearer <access_token>
+        ```
+
+        Token yang sudah di-*logout* akan ditolak `401` walaupun belum
+        kedaluwarsa, karena `jti`-nya masuk blacklist Redis.
+
+  parameters:
+    PageParam:
+      name: page
+      in: query
+      description: Halaman yang diminta (mulai dari 1)
+      schema: { type: integer, minimum: 1, default: 1 }
+      example: 1
+    LimitParam:
+      name: limit
+      in: query
+      description: Jumlah data per halaman (maksimal 100)
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+      example: 10
+    EventIdPath:
+      name: id
+      in: path
+      required: true
+      description: Id event
+      schema: { type: integer, minimum: 1 }
+      example: 1
+    CategoryIdPath:
+      name: id
+      in: path
+      required: true
+      description: Id kategori
+      schema: { type: integer, format: int64, minimum: 1 }
+      example: 2
+    RegistrationIdPath:
+      name: id
+      in: path
+      required: true
+      description: Id pendaftaran
+      schema: { type: integer, minimum: 1 }
+      example: 15
+    RoleAdminNote:
+      name: X-Required-Role
+      in: header
+      required: false
+      deprecated: true
+      description: |
+        Hanya penanda dokumentasi, **bukan** header yang perlu dikirim.
+        Role diambil dari access token, bukan dari header.
+      schema: { type: string, enum: [admin] }
+
+  responses:
+    Unauthorized:
+      description: Belum login, token tidak valid, atau token sudah di-logout
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          examples:
+            tanpaToken:
+              summary: Header Authorization tidak ada
+              value: { success: false, message: "token tidak ditemukan" }
+            tokenInvalid:
+              summary: Token rusak atau kedaluwarsa
+              value: { success: false, message: "token tidak valid" }
+            sudahLogout:
+              summary: Token sudah dicabut lewat logout
+              value: { success: false, message: "token sudah tidak berlaku" }
+    ForbiddenRole:
+      description: Role tidak memiliki wewenang atas endpoint ini
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: "akses ditolak untuk role ini" }
+    InvalidId:
+      description: Path parameter `id` bukan bilangan bulat positif
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: "id event tidak valid" }
+    BadRequestBody:
+      description: Body request bukan JSON yang valid
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: "body request tidak valid" }
+    EventNotFound:
+      description: Event tidak ditemukan
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: "event tidak ditemukan" }
+    CategoryNotFound:
+      description: Kategori tidak ditemukan
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: "kategori tidak ditemukan" }
+    CategorySlugConflict:
+      description: Slug kategori sudah digunakan
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: "slug kategori sudah digunakan" }
+    RegistrationNotFound:
+      description: Pendaftaran tidak ditemukan
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: "pendaftaran tidak ditemukan" }
+    UnsupportedMediaType:
+      description: |
+        Header `Content-Type` bukan `application/json`. Berlaku untuk seluruh
+        endpoint `/api/**` dengan method `POST`, `PUT`, dan `PATCH`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: "Content-Type harus application/json" }
+    ValidationError:
+      description: Validasi field gagal
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ValidationErrorResponse" }
+          example:
+            success: false
+            message: "validasi gagal"
+            errors:
+              email: "email tidak valid"
+              password: "password harus mengandung huruf besar, huruf kecil, angka, dan simbol"
+    InternalError:
+      description: Kesalahan tak terduga pada server
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { success: false, message: "terjadi kesalahan pada server" }
+
+  schemas:
+    # ── Amplop & error ──────────────────────────────────────────────────
+    Envelope:
+      type: object
+      description: Amplop dasar yang dipakai seluruh response.
+      required: [success, message]
+      properties:
+        success:
+          type: boolean
+          description: Penanda berhasil atau tidaknya request
+          example: true
+        message:
+          type: string
+          description: Pesan ringkas hasil operasi
+          example: "detail event"
+
+    Meta:
+      type: object
+      description: Metadata pagination, hanya muncul pada endpoint berdaftar.
+      required: [page, limit, total, total_pages]
+      properties:
+        page: { type: integer, example: 1 }
+        limit: { type: integer, example: 10 }
+        total:
+          type: integer
+          description: Jumlah seluruh data yang cocok dengan filter
+          example: 42
+        total_pages:
+          type: integer
+          description: Jumlah halaman; bernilai 0 bila tidak ada data
+          example: 5
+
+    ErrorResponse:
+      type: object
+      description: |
+        Bentuk response gagal. Perhatikan: body error **tidak** memuat field
+        `code` — kode error hanya dipakai secara internal.
+      required: [success, message]
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+          example: "event tidak ditemukan"
+
+    ValidationErrorResponse:
+      type: object
+      description: Response gagal khusus validasi, memuat `errors` per field.
+      required: [success, message, errors]
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+          example: "validasi gagal"
+        errors:
+          type: object
+          description: Peta nama field ke pesan kesalahannya
+          additionalProperties: { type: string }
+          example:
+            email: "email tidak valid"
+
+    # ── Autentikasi ─────────────────────────────────────────────────────
+    RegisterRequest:
+      type: object
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          example: "Budi Santoso"
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: "budi@kampus.ac.id"
+        password:
+          type: string
+          format: password
+          description: |
+            Wajib memenuhi aturan *strong password*: mengandung huruf besar,
+            huruf kecil, angka, dan simbol.
+          example: "Rahasia#2026"
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: "budi@kampus.ac.id"
+        password:
+          type: string
+          format: password
+          example: "Rahasia#2026"
+
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+          example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+
+    AuthResponse:
+      type: object
+      required: [access_token, refresh_token, token_type, expires_in, user]
+      properties:
+        access_token:
+          type: string
+          description: "Dikirim di header `Authorization: Bearer <token>`"
+        refresh_token:
+          type: string
+          description: Hanya untuk `POST /auth/refresh`, sekali pakai
+        token_type:
+          type: string
+          example: "Bearer"
+        expires_in:
+          type: integer
+          description: Masa berlaku access token dalam **detik**
+          example: 900
+        user: { $ref: "#/components/schemas/UserResponse" }
+
+    UserResponse:
+      type: object
+      description: Bentuk aman data user — tidak pernah memuat password.
+      required: [id, name, email, role, is_active, created_at]
+      properties:
+        id: { type: integer, example: 7 }
+        name: { type: string, example: "Budi Santoso" }
+        email: { type: string, format: email, example: "budi@kampus.ac.id" }
+        role:
+          type: string
+          enum: [admin, panitia, peserta]
+          example: "peserta"
+        is_active: { type: boolean, example: true }
+        created_at: { type: string, format: date-time, example: "2026-12-16T10:00:00Z" }
+
+    # ── Kategori ────────────────────────────────────────────────────────
+    Category:
+      type: object
+      required: [id, name, slug, created_at]
+      properties:
+        id: { type: integer, format: int64, example: 2 }
+        name: { type: string, example: "Workshop" }
+        slug:
+          type: string
+          description: Dipakai sebagai nilai filter `category` pada daftar event
+          example: "workshop"
+        created_at: { type: string, format: date-time, example: "2026-11-01T08:00:00Z" }
+
+    CreateCategoryRequest:
+      type: object
+      required: [name, slug]
+      properties:
+        name: { type: string, maxLength: 100, example: "Workshop" }
+        slug: { type: string, maxLength: 120, example: "workshop" }
+
+    ReplaceCategoryRequest:
+      type: object
+      description: Seluruh field wajib dikirim (operasi *replace*).
+      required: [name, slug]
+      properties:
+        name: { type: string, maxLength: 100, example: "Workshop Teknis" }
+        slug: { type: string, maxLength: 120, example: "workshop-teknis" }
+
+    PatchCategoryRequest:
+      type: object
+      description: Hanya field yang dikirim yang diubah. Mengirim objek kosong tidak mengubah apa pun.
+      properties:
+        name: { type: string, maxLength: 100, example: "Workshop Teknis" }
+        slug: { type: string, maxLength: 120, example: "workshop-teknis" }
+
+    # ── Event ───────────────────────────────────────────────────────────
+    EventResponse:
+      type: object
+      required:
+        [id, title, description, location, start_time, end_time, quota, remaining_quota, is_active, created_at]
+      properties:
+        id: { type: integer, example: 1 }
+        category:
+          allOf:
+            - $ref: "#/components/schemas/Category"
+          nullable: true
+          description: Bernilai `null` bila event belum punya kategori
+        title: { type: string, example: "Workshop Backend Go" }
+        description: { type: string, example: "Belajar membangun REST API dengan Go dan Fiber." }
+        location: { type: string, example: "Lab Komputer 3" }
+        start_time: { type: string, format: date-time, example: "2026-12-20T09:00:00Z" }
+        end_time: { type: string, format: date-time, example: "2026-12-20T15:00:00Z" }
+        quota:
+          type: integer
+          description: Kuota maksimal peserta yang dapat disetujui
+          example: 100
+        remaining_quota:
+          type: integer
+          description: Sisa kuota, yaitu `quota` dikurangi jumlah pendaftaran berstatus `approved`
+          example: 42
+        is_active: { type: boolean, example: true }
+        created_at: { type: string, format: date-time, example: "2026-11-20T08:00:00Z" }
+
+    CreateEventRequest:
+      type: object
+      required: [title, start_time, end_time, quota]
+      properties:
+        category_id:
+          type: integer
+          format: int64
+          nullable: true
+          example: 2
+        title: { type: string, example: "Workshop Backend Go" }
+        description: { type: string, example: "Belajar membangun REST API dengan Go dan Fiber." }
+        location: { type: string, example: "Lab Komputer 3" }
+        start_time: { type: string, format: date-time, example: "2026-12-20T09:00:00Z" }
+        end_time: { type: string, format: date-time, example: "2026-12-20T15:00:00Z" }
+        quota: { type: integer, minimum: 1, example: 100 }
+        is_active: { type: boolean, default: true, example: true }
+
+    UpdateEventRequest:
+      type: object
+      description: |
+        *Partial update* — kirim hanya field yang ingin diubah. Field yang tidak
+        dikirim akan dibiarkan apa adanya.
+      properties:
+        category_id: { type: integer, format: int64, nullable: true, example: 2 }
+        title: { type: string, example: "Workshop Backend Go (Batch 2)" }
+        description: { type: string }
+        location: { type: string }
+        start_time: { type: string, format: date-time }
+        end_time: { type: string, format: date-time }
+        quota: { type: integer, minimum: 1, example: 120 }
+        is_active: { type: boolean }
+
+    # ── Pendaftaran ─────────────────────────────────────────────────────
+    RegistrationStatus:
+      type: string
+      description: |
+        Status pendaftaran. Alur yang diizinkan:
+
+        - `pending` → `approved` atau `rejected` (oleh panitia)
+        - `pending` → `cancelled` (oleh peserta, kapan saja)
+        - `approved` → `cancelled` (oleh peserta, selama event belum dimulai)
+      enum: [pending, approved, rejected, cancelled]
+      example: "pending"
+
+    RegistrationResponse:
+      type: object
+      required: [id, user_id, event_id, ticket_code, status, created_at, updated_at]
+      properties:
+        id: { type: integer, example: 15 }
+        user_id: { type: integer, example: 7 }
+        event_id: { type: integer, example: 1 }
+        ticket_code:
+          type: string
+          description: Kode tiket unik berformat `EVT-` + 6 karakter acak
+          pattern: "^EVT-[A-Z0-9]{6}$"
+          example: "EVT-7KQ2M9"
+        status: { $ref: "#/components/schemas/RegistrationStatus" }
+        created_at: { type: string, format: date-time, example: "2026-12-16T10:05:00Z" }
+        updated_at: { type: string, format: date-time, example: "2026-12-16T10:05:00Z" }
+
+    MyRegistrationResponse:
+      type: object
+      description: Pendaftaran milik sendiri, dilengkapi ringkasan event agar klien tidak perlu memanggil detail event satu per satu.
+      required:
+        [id, event_id, event_title, event_location, event_start_time, event_end_time, ticket_code, status, created_at, updated_at]
+      properties:
+        id: { type: integer, example: 15 }
+        event_id: { type: integer, example: 1 }
+        event_title: { type: string, example: "Workshop Backend Go" }
+        event_location: { type: string, example: "Lab Komputer 3" }
+        event_start_time: { type: string, format: date-time, example: "2026-12-20T09:00:00Z" }
+        event_end_time: { type: string, format: date-time, example: "2026-12-20T15:00:00Z" }
+        ticket_code: { type: string, example: "EVT-7KQ2M9" }
+        status: { $ref: "#/components/schemas/RegistrationStatus" }
+        created_at: { type: string, format: date-time, example: "2026-12-16T10:05:00Z" }
+        updated_at: { type: string, format: date-time, example: "2026-12-16T10:30:00Z" }
+
+    EventParticipantResponse:
+      type: object
+      description: Pendaftaran pada satu event, dilengkapi data peserta untuk keperluan panitia.
+      required: [id, user_id, user_name, user_email, ticket_code, status, created_at, updated_at]
+      properties:
+        id: { type: integer, example: 15 }
+        user_id: { type: integer, example: 7 }
+        user_name: { type: string, example: "Budi Santoso" }
+        user_email: { type: string, format: email, example: "budi@kampus.ac.id" }
+        ticket_code: { type: string, example: "EVT-7KQ2M9" }
+        status: { $ref: "#/components/schemas/RegistrationStatus" }
+        created_at: { type: string, format: date-time, example: "2026-12-16T10:05:00Z" }
+        updated_at: { type: string, format: date-time, example: "2026-12-16T10:30:00Z" }
+
+    # ── Kehadiran ───────────────────────────────────────────────────────
+    CreateAttendanceRequest:
+      type: object
+      required: [ticket_code]
+      properties:
+        ticket_code:
+          type: string
+          description: |
+            Kode tiket peserta. Spasi di awal/akhir dipangkas dan huruf diubah
+            ke huruf besar, sehingga `evt-7kq2m9` tetap diterima.
+          example: "EVT-7KQ2M9"
+
+    AttendanceResponse:
+      type: object
+      required: [id, event_id, registration_id, user_id, user_name, user_email, ticket_code, checked_in_by, checked_in_at]
+      properties:
+        id: { type: integer, example: 3 }
+        event_id: { type: integer, example: 1 }
+        registration_id: { type: integer, example: 15 }
+        user_id: { type: integer, example: 7 }
+        user_name: { type: string, example: "Budi Santoso" }
+        user_email: { type: string, format: email, example: "budi@kampus.ac.id" }
+        ticket_code: { type: string, example: "EVT-7KQ2M9" }
+        checked_in_by:
+          type: integer
+          description: Id panitia yang melakukan check-in
+          example: 4
+        checked_in_by_name:
+          type: string
+          description: Nama panitia yang melakukan check-in
+          example: "Panitia Satu"
+        checked_in_at: { type: string, format: date-time, example: "2026-12-20T09:05:00Z" }
+
+    AttendanceRecapResponse:
+      type: object
+      required: [event_id, approved_count, checked_in_count, attendances]
+      properties:
+        event_id: { type: integer, example: 1 }
+        approved_count:
+          type: integer
+          description: Jumlah pendaftaran berstatus `approved` pada event ini
+          example: 58
+        checked_in_count:
+          type: integer
+          description: Jumlah peserta yang sudah check-in
+          example: 1
+        attendances:
+          type: array
+          description: Daftar kehadiran; berupa array kosong bila belum ada yang check-in
+          items: { $ref: "#/components/schemas/AttendanceResponse" }
+
+    # ── Notifikasi ──────────────────────────────────────────────────────
+    Notification:
+      type: object
+      required: [id, user_id, type, title, body, is_read, created_at]
+      properties:
+        id: { type: integer, format: int64, example: 21 }
+        user_id: { type: integer, example: 7 }
+        type:
+          type: string
+          enum: [registration_approved, registration_rejected, checked_in]
+          example: "registration_approved"
+        title: { type: string, example: "Pendaftaran Disetujui" }
+        body:
+          type: string
+          example: "Pendaftaran Anda untuk event \"Workshop Backend Go\" telah disetujui. Kode tiket: EVT-7KQ2M9"
+        is_read: { type: boolean, example: false }
+        created_at: { type: string, format: date-time, example: "2026-12-16T10:30:02Z" }
+
+    # ── Ulasan ──────────────────────────────────────────────────────────
+    CreateReviewRequest:
+      type: object
+      required: [rating]
+      properties:
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+          example: 5
+        comment:
+          type: string
+          description: Opsional. Spasi di awal/akhir dipangkas.
+          example: "Materinya jelas dan praktikumnya membantu."
+
+    Review:
+      type: object
+      description: Dokumen ulasan yang disimpan di MongoDB.
+      required: [id, event_id, user_id, user_name, rating, comment, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          description: MongoDB ObjectID dalam bentuk hex
+          example: "6761f0a1c3d4e5f6a7b8c9d0"
+        event_id: { type: integer, example: 1 }
+        user_id: { type: integer, example: 7 }
+        user_name:
+          type: string
+          description: Disalin saat ulasan dibuat agar daftar ulasan tidak perlu join ke PostgreSQL
+          example: "Budi Santoso"
+        rating: { type: integer, minimum: 1, maximum: 5, example: 5 }
+        comment: { type: string, example: "Materinya jelas dan praktikumnya membantu." }
+        created_at: { type: string, format: date-time, example: "2026-12-21T08:00:00Z" }
+        updated_at: { type: string, format: date-time, example: "2026-12-21T08:00:00Z" }
+
+    # ── Audit ───────────────────────────────────────────────────────────
+    ActivityEntity:
+      type: object
+      description: Objek yang dikenai aksi.
+      required: [type, id]
+      properties:
+        type:
+          type: string
+          enum: [user, event, registration, attendance, category]
+          example: "registration"
+        id: { type: integer, example: 15 }
+
+    ActivityLog:
+      type: object
+      description: Dokumen jejak audit yang disimpan di MongoDB.
+      required: [id, actor_id, actor_role, action, entity, request_id, ip, created_at]
+      properties:
+        id:
+          type: string
+          description: MongoDB ObjectID dalam bentuk hex
+          example: "6761f0a1c3d4e5f6a7b8c9d1"
+        actor_id:
+          type: integer
+          description: Id user yang melakukan aksi
+          example: 4
+        actor_role:
+          type: string
+          enum: [admin, panitia, peserta]
+          example: "panitia"
+        action:
+          type: string
+          description: Jenis aksi yang dicatat
+          example: "registration.approved"
+        entity: { $ref: "#/components/schemas/ActivityEntity" }
+        before:
+          nullable: true
+          description: |
+            Kondisi data **sebelum** perubahan. Bentuknya berbeda-beda
+            tergantung jenis aksi, dan bernilai `null` pada aksi pembuatan data.
+          example: { user_id: 7, event_id: 1, ticket_code: "EVT-7KQ2M9", status: "pending" }
+        after:
+          nullable: true
+          description: |
+            Kondisi data **sesudah** perubahan. Bentuknya berbeda-beda
+            tergantung jenis aksi, dan bernilai `null` pada aksi penghapusan.
+          example: { user_id: 7, event_id: 1, ticket_code: "EVT-7KQ2M9", status: "approved" }
+        note:
+          type: string
+          nullable: true
+          description: Catatan tambahan opsional
+          example: null
+        request_id:
+          type: string
+          description: Id request yang memicu aksi, berguna untuk menelusuri log aplikasi
+          example: "9f1c2b7a-4d3e-4f5a-8b9c-0d1e2f3a4b5c"
+        ip:
+          type: string
+          description: Alamat IP pelaku
+          example: "127.0.0.1"
+        created_at: { type: string, format: date-time, example: "2026-12-16T10:30:00Z" }
