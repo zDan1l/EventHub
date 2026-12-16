@@ -38,6 +38,7 @@ type Dependencies struct {
 // Tiap fitur punya file register-nya sendiri (register<Fitur>Routes).
 func Setup(app *fiber.App, deps Dependencies) {
 	app.Get("/health", healthCheck(deps.DB, deps.Mongo))
+	registerDocsRoutes(app)
 
 	api := app.Group("/api")
 	api.Use(middleware.RequireJSON)
